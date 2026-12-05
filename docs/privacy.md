@@ -767,6 +767,31 @@ Everything else a person has entered is included, and a table that gains rows
 somebody typed has to be added to the export, or it quietly stops being what
 it says it is.
 
+**Holiday cards leave decrypted.** The JSON export carries the card list under
+`account.cards`: `recipients` (members in order, envelope and greeting names,
+notes, usual card type, mailing address id, active flag), `seasons`,
+`messages` (each year's standard message per card type), `cards` (each year's
+card, its personal note and from line, printed, sent and skipped) and
+`settings` (the account's from line and return address). Those names, notes,
+messages and addresses are encrypted in the database under
+`DATA_ENCRYPTION_KEY`, and the export decrypts them, because ciphertext is no
+use to a restore and cannot be checked by the person holding the file. **The
+file itself is not encrypted**: once downloaded, the card text in it is as
+readable as every contact's name and address beside it, and should be kept
+the same way. No ciphertext is written anywhere: the two encrypted columns of
+the preference row (`cardFromLine`, `cardReturnAddress`) are taken off
+`account.preference` and appear only, decrypted, under `cards.settings`; the
+label size and font are not encrypted and stay in `account.preference`. A
+value that cannot be decrypted — written under another key, or damaged — is
+exported as `null` beside a flag named for it (`notesUnreadable: true`), never
+as the stored bytes. Without the key the whole `cards` key reads
+`{ "unavailable": "DATA_ENCRYPTION_KEY is not configured" }` and the rest of
+the export is unaffected. Like the rest of the export, cards are not filtered
+by the lock: the export only runs with it open, so a card with a private
+member is included. The spreadsheet, vCard and calendar exports read no card
+data. Import does not read card data (it takes vCard and CSV only), so card
+data cannot be brought back from this file by the app today.
+
 **One thing it cannot carry: images.** Avatars are files under `uploads/`, and
 the database holds only their generated paths, so a JSON file has nothing to
 put them in. [Backup](backup.md) has always said that directory and the
