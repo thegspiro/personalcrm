@@ -168,6 +168,7 @@ jobs:
       E2E_BASE_URL: http://127.0.0.1:3200
       # Only ever used by this throwaway instance.
       AUTH_SECRET: ci-only-secret-not-used-anywhere-else-0123456789
+      DATA_ENCRYPTION_KEY: ci-only-data-key-not-used-anywhere-else-0123456789
       DISABLE_SIGNUP: "false"
       TZ: America/New_York
 

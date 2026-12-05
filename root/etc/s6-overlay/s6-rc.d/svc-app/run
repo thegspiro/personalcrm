@@ -21,6 +21,7 @@ cd /app
 exec s6-setuidgid abc env \
     DATABASE_URL="${DATABASE_URL}" \
     AUTH_SECRET="${AUTH_SECRET}" \
+    DATA_ENCRYPTION_KEY="${DATA_ENCRYPTION_KEY}" \
     APP_URL="${APP_URL:-}" \
     NEXT_CACHE_DIR=/config/cache \
     node server.js

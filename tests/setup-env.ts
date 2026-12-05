@@ -32,3 +32,12 @@ if (existsSync(envPath)) {
 if (!process.env.AUTH_SECRET) {
   process.env.AUTH_SECRET = "test-only-secret-not-used-outside-the-suite";
 }
+
+/**
+ * A deterministic DATA_ENCRYPTION_KEY for the suite, for the same reason as
+ * AUTH_SECRET above: `.env` is absent in CI. 32 characters is the minimum the
+ * helper accepts. Never a fallback in the app.
+ */
+if (!process.env.DATA_ENCRYPTION_KEY) {
+  process.env.DATA_ENCRYPTION_KEY = "test-only-data-key-not-used-outside-the-suite";
+}

@@ -26,11 +26,18 @@ read_secret() {
     ' -- "${SECRETS_FILE}" "${key}"
 }
 
-# Create /config/secrets.json on first boot with a random database password and
-# session-signing secret. Both stay put across upgrades, so sessions survive a
-# container replacement and the database keeps working.
+# Create /config/secrets.json on first boot with a random database password,
+# session-signing secret and data encryption key. All three stay put across
+# upgrades, so sessions survive a container replacement, the database keeps
+# working and encrypted card data stays readable.
+#
+# The early return requires every generated secret, not just the first one: an
+# install that predates dataEncryptionKey has an authSecret and would otherwise
+# never be given the key. Existing values are never regenerated.
 ensure_secrets() {
-    if [[ -s "${SECRETS_FILE}" ]] && [[ -n "$(read_secret authSecret)" ]]; then
+    if [[ -s "${SECRETS_FILE}" ]] \
+        && [[ -n "$(read_secret authSecret)" ]] \
+        && [[ -n "$(read_secret dataEncryptionKey)" ]]; then
         return 0
     fi
 
@@ -43,6 +50,7 @@ ensure_secrets() {
       try { data = JSON.parse(fs.readFileSync(file, "utf8")); } catch { data = {}; }
       if (!data.dbPassword) data.dbPassword = crypto.randomBytes(24).toString("base64url");
       if (!data.authSecret) data.authSecret = crypto.randomBytes(48).toString("base64url");
+      if (!data.dataEncryptionKey) data.dataEncryptionKey = crypto.randomBytes(48).toString("base64url");
       fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
     ' -- "${SECRETS_FILE}"
 
@@ -50,7 +58,7 @@ ensure_secrets() {
     chmod 600 "${SECRETS_FILE}"
 }
 
-# Resolve DATABASE_URL and AUTH_SECRET, then publish them to the rest of the
+# Resolve DATABASE_URL, AUTH_SECRET and DATA_ENCRYPTION_KEY, then publish them to the rest of the
 # s6 supervision tree via the container environment directory.
 export_runtime_env() {
     ensure_secrets
@@ -80,11 +88,19 @@ export_runtime_env() {
         export AUTH_SECRET
     fi
 
+    # An operator-supplied key wins, as AUTH_SECRET does. Compose passes an unset
+    # variable through as empty, which `-z` reads as absent.
+    if [[ -z "${DATA_ENCRYPTION_KEY:-}" ]]; then
+        DATA_ENCRYPTION_KEY="$(read_secret dataEncryptionKey)"
+        export DATA_ENCRYPTION_KEY
+    fi
+
     # Publish to the container environment directory as well, so `docker exec`
     # sessions and any later service see the same values. Best-effort: each
     # service computes these itself, so this is a convenience, not a dependency.
     if mkdir -p /run/s6/container_environment 2>/dev/null; then
         printf '%s' "${DATABASE_URL}" > /run/s6/container_environment/DATABASE_URL || true
         printf '%s' "${AUTH_SECRET}" > /run/s6/container_environment/AUTH_SECRET || true
+        printf '%s' "${DATA_ENCRYPTION_KEY}" > /run/s6/container_environment/DATA_ENCRYPTION_KEY || true
     fi
 }
