@@ -8,6 +8,7 @@ import {
   currentCardYear,
   isMailable,
   isValidCardYear,
+  labelFontSizePt,
   labelLines,
   lifeEventWindowStart,
   resolveLabelFont,
@@ -198,5 +199,82 @@ describe("label fonts and sizes", () => {
   it("exports the label size bounds", () => {
     expect(LABEL_MIN_IN).toBe(1);
     expect(LABEL_MAX_IN).toBe(8.5);
+  });
+});
+
+describe("labelFontSizePt", () => {
+  const short = ["Sam Whitfield", "12 Oak St", "Falls Church, VA 22046"];
+  const sixty = "Dr. Konstantinos Papadimitriou-Hargreaves and Family Members";
+  const longLabel = [
+    sixty,
+    "77 Placeholder Boulevard, Building C",
+    "Suite 1410",
+    "Silver Spring, MD 20910",
+    "United Kingdom",
+  ];
+
+  it("prints a short label at the largest size", () => {
+    expect(labelFontSizePt(short, "garamond", 3)).toEqual({ namePt: 13, addressPt: 12 });
+    expect(labelFontSizePt(short, "plain", 3).namePt).toBe(13);
+  });
+
+  it("starts a script name one step smaller, because it runs wide", () => {
+    expect(labelFontSizePt(short, "script", 3).namePt).toBe(12);
+    expect(labelFontSizePt(short, "script", 3).addressPt).toBe(12);
+  });
+
+  it("steps a long name down to the floor and leaves the rest to wrapping", () => {
+    expect(sixty).toHaveLength(60);
+    expect(labelFontSizePt(longLabel, "garamond", 3).namePt).toBe(8);
+    expect(labelFontSizePt(longLabel, "script", 3).namePt).toBe(8);
+  });
+
+  it("steps the address down by its longest line", () => {
+    const wide = ["Sam", "1200 Example Street Northwest, Building Annex C", "Arlington, VA 22201"];
+    const { addressPt } = labelFontSizePt(wide, "playfair", 3);
+    expect(addressPt).toBeLessThan(12);
+    expect(addressPt).toBeGreaterThanOrEqual(8);
+  });
+
+  it("never grows as the name gets longer", () => {
+    let previous = Infinity;
+    for (let length = 1; length <= 80; length += 1) {
+      const { namePt } = labelFontSizePt(["x".repeat(length), "12 Oak St"], "playfair", 3);
+      expect(namePt).toBeLessThanOrEqual(previous);
+      previous = namePt;
+    }
+  });
+
+  it("gives a wider label room for a larger size", () => {
+    const name = ["Christopher and Alexandra Whitfield", "12 Oak St", "Falls Church, VA"];
+    const narrow = labelFontSizePt(name, "garamond", 2).namePt;
+    const wide = labelFontSizePt(name, "garamond", 4).namePt;
+    expect(wide).toBeGreaterThan(narrow);
+  });
+
+  it("stays within 8 to 13 points for any input", () => {
+    for (const font of LABEL_FONTS) {
+      for (const width of [LABEL_MIN_IN, 2, 3, LABEL_MAX_IN]) {
+        for (const lines of [[], [""], short, longLabel, ["x".repeat(500)]]) {
+          const { namePt, addressPt } = labelFontSizePt(lines, font, width);
+          expect(namePt).toBeGreaterThanOrEqual(8);
+          expect(namePt).toBeLessThanOrEqual(13);
+          expect(addressPt).toBeGreaterThanOrEqual(8);
+          expect(addressPt).toBeLessThanOrEqual(13);
+        }
+      }
+    }
+  });
+
+  it("measures a decomposed accent as one character, so the name is not over-shrunk", () => {
+    const composed = "Nguyễn Thị Hương and the Papadopoulou family";
+    const decomposed = composed.normalize("NFD");
+    expect(decomposed.length).toBeGreaterThan(composed.length);
+    // Across every width, so some width falls where five extra units would cross a step.
+    for (let width = LABEL_MIN_IN; width <= LABEL_MAX_IN; width += 0.05) {
+      expect(labelFontSizePt([decomposed, "12 Oak St"], "garamond", width)).toEqual(
+        labelFontSizePt([composed, "12 Oak St"], "garamond", width),
+      );
+    }
   });
 });

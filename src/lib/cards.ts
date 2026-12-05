@@ -98,3 +98,50 @@ export type LabelFont = (typeof LABEL_FONTS)[number];
 export function resolveLabelFont(value: string | null | undefined): LabelFont {
   return LABEL_FONTS.find((f) => f === value) ?? "script";
 }
+
+/** Type sizes a label steps through, largest first. */
+const LABEL_PT_STEPS = [13, 12, 11, 10, 9, 8] as const;
+/** The padding the label page puts inside each label, per side. */
+export const LABEL_PADDING_IN = 0.125;
+/**
+ * A deliberately generous average glyph width, in ems, for the widest of the
+ * label fonts (Playfair). An estimate that runs narrow would pick a size whose
+ * line overflows; one that runs wide only picks a size smaller than needed.
+ */
+const LABEL_CHAR_EM = 0.55;
+const POINTS_PER_INCH = 72;
+
+/** Visible characters: composed first, so a decomposed accent counts once. */
+function visibleLength(text: string): number {
+  return Array.from(text.normalize("NFC").trim()).length;
+}
+
+/** The largest step from `start` at which `length` characters fit `widthPt`; the floor otherwise. */
+function fittingStep(length: number, widthPt: number, start: number): number {
+  for (const pt of LABEL_PT_STEPS.slice(start)) {
+    if (length * LABEL_CHAR_EM * pt <= widthPt) return pt;
+  }
+  return LABEL_PT_STEPS[LABEL_PT_STEPS.length - 1];
+}
+
+/**
+ * Type sizes for one label: the name line (`lines[0]`) and the address lines
+ * (the rest), each stepped down from the top of 8–13pt by its longest line
+ * until it fits the label's width. Below 8pt a line wraps instead (the page
+ * sets `overflow-wrap`), so a long name never spills onto the next label. The
+ * name starts at 13pt, or 12pt in the script face because it runs wide; the
+ * address starts at 12pt.
+ */
+export function labelFontSizePt(
+  lines: string[],
+  font: LabelFont,
+  widthIn: number,
+): { namePt: number; addressPt: number } {
+  const widthPt = Math.max(0, widthIn - 2 * LABEL_PADDING_IN) * POINTS_PER_INCH;
+  const [name = "", ...address] = lines;
+  const longestAddress = Math.max(0, ...address.map(visibleLength));
+  return {
+    namePt: fittingStep(visibleLength(name), widthPt, font === "script" ? 1 : 0),
+    addressPt: fittingStep(longestAddress, widthPt, 1),
+  };
+}
