@@ -426,10 +426,10 @@ describe.skipIf(!hasTestDatabase)("card seasons and the year view", () => {
     await start();
 
     expect((await view()).cards[0].lifeEvents).toEqual([
-      { id: today.id, title: "Today", date: date("2026-12-05"), contactName: "Ben" },
-      { id: viaBen.id, title: "Cara and Ben", date: date("2026-08-01"), contactName: "Cara" },
-      { id: shared.id, title: "Shared", date: date("2026-03-01"), contactName: "Ann" },
-      { id: edge.id, title: "Window start", date: date("2025-12-05"), contactName: "Ann" },
+      { id: today.id, title: "Today", date: date("2026-12-05"), precision: "DAY", contactName: "Ben" },
+      { id: viaBen.id, title: "Cara and Ben", date: date("2026-08-01"), precision: "DAY", contactName: "Cara" },
+      { id: shared.id, title: "Shared", date: date("2026-03-01"), precision: "DAY", contactName: "Ann" },
+      { id: edge.id, title: "Window start", date: date("2025-12-05"), precision: "DAY", contactName: "Ann" },
     ]);
   });
 

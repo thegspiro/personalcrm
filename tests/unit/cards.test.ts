@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { plainDateToDb } from "@/lib/dates";
 import {
   CARD_YEAR_MIN,
+  cardYearFromParam,
   LABEL_FONTS,
   LABEL_MAX_IN,
   LABEL_MIN_IN,
@@ -276,5 +277,22 @@ describe("labelFontSizePt", () => {
         labelFontSizePt([composed, "12 Oak St"], "garamond", width),
       );
     }
+  });
+});
+
+describe("cardYearFromParam", () => {
+  const now = new Date("2026-12-05T15:00:00Z");
+  it("reads a valid year", () => {
+    expect(cardYearFromParam("2025", now, NY)).toBe(2025);
+    expect(cardYearFromParam("2027", now, NY)).toBe(2027);
+  });
+  it("falls back to this year for anything else", () => {
+    for (const raw of [undefined, "", "abc", "2025.5", " 2025", "1989", "2028", "02025", ["2025"]]) {
+      expect(cardYearFromParam(raw, now, NY)).toBe(2026);
+    }
+  });
+  it("takes this year in the account's timezone", () => {
+    // 8 p.m. on New Year's Eve in New York is already 2027 in UTC.
+    expect(cardYearFromParam(undefined, new Date("2027-01-01T01:00:00Z"), NY)).toBe(2026);
   });
 });

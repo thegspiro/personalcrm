@@ -22,6 +22,7 @@ export const PRIMARY_NAV: NavItem[] = [
       "/tasks",
       "/ideas",
       "/gifts",
+      "/cards",
       "/family",
       "/locations",
       "/calendar",
@@ -38,6 +39,7 @@ export const SECONDARY_NAV: NavItem[] = [
   { href: "/tasks", label: "Follow-ups", icon: "ListChecks" },
   { href: "/ideas", label: "Ideas", icon: "Lightbulb" },
   { href: "/gifts", label: "Gifts", icon: "Gift" },
+  { href: "/cards", label: "Cards", icon: "Mail", match: ["/cards"] },
   { href: "/settings", label: "Settings", icon: "Settings" },
 ];
 

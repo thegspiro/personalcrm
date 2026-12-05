@@ -2,6 +2,7 @@ import "server-only";
 import { prisma } from "@/server/db/client";
 import {
   cardRecipientPrivacyWhere,
+  householdPrivacyWhere,
   lifeEventPrivacyWhere,
   type PrivacyScope,
 } from "@/server/privacy/where";
@@ -16,6 +17,7 @@ import {
   type LabelFont,
 } from "@/lib/cards";
 import { calendarDateInTz, plainDateToDb } from "@/lib/dates";
+import type { DatePrecision } from "@/lib/date-precision";
 import { displayName } from "@/lib/utils";
 
 /**
@@ -43,7 +45,8 @@ export interface CardRow {
   hasArchivedMember: boolean;
   personalNote: Readable | null;
   lastYearNote: Readable | null;
-  lifeEvents: { id: string; title: string; date: Date; contactName: string }[];
+  /** `precision` says how much of `date` is real: a year-only event names no month. */
+  lifeEvents: { id: string; title: string; date: Date; precision: DatePrecision; contactName: string }[];
   labelPrintedAt: Date | null;
   sentAt: Date | null;
   skipped: boolean;
@@ -227,6 +230,7 @@ export async function getYearView(
         id: true,
         title: true,
         date: true,
+        precision: true,
         contactId: true,
         contact: { select: { firstName: true } },
         participants: { select: { contactId: true } },
@@ -243,7 +247,13 @@ export async function getYearView(
       const lifeEvents = events
         .filter((e) => members.has(e.contactId) || e.participants.some((p) => members.has(p.contactId)))
         .slice(0, LIFE_EVENTS_PER_CARD)
-        .map((e) => ({ id: e.id, title: e.title, date: e.date, contactName: e.contact.firstName }));
+        .map((e) => ({
+          id: e.id,
+          title: e.title,
+          date: e.date,
+          precision: e.precision,
+          contactName: e.contact.firstName,
+        }));
 
       const card: CardRow & { createdAt: Date } = {
         id: row.id,
@@ -525,4 +535,96 @@ export async function getLabelSheet(
     }
   }
   return sheet;
+}
+
+// ---------------------------------------------------------------- settings
+
+export interface CardReturnAddress {
+  line1: string;
+  line2: string;
+  city: string;
+  region: string;
+  postalCode: string;
+  country: string;
+}
+
+export interface CardSettings {
+  fromLine: Readable | null;
+  /** Null when none is stored; unreadable when it cannot be decrypted. */
+  returnAddress: { value: CardReturnAddress } | { unreadable: true } | null;
+  widthIn: number;
+  heightIn: number;
+  font: LabelFont;
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * The account's card settings for the settings form. A stored value that
+ * cannot be read comes back unreadable, so the form can leave its inputs out
+ * rather than offer an empty one that would blank it on save.
+ */
+export async function getCardSettings(ownerId: string): Promise<CardSettings> {
+  const pref = await prisma.userPreference.findUnique({
+    where: { userId: ownerId },
+    select: {
+      cardFromLine: true,
+      cardReturnAddress: true,
+      cardLabelWidthIn: true,
+      cardLabelHeightIn: true,
+      cardLabelFont: true,
+    },
+  });
+
+  let returnAddress: CardSettings["returnAddress"] = null;
+  const stored = readField(pref?.cardReturnAddress ?? null, {
+    ownerId,
+    field: "userPreference.cardReturnAddress",
+  });
+  if (stored && "value" in stored) {
+    try {
+      const parsed: unknown = JSON.parse(stored.value);
+      const o = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+      returnAddress = {
+        value: {
+          line1: text(o.line1),
+          line2: text(o.line2),
+          city: text(o.city),
+          region: text(o.region),
+          postalCode: text(o.postalCode),
+          country: text(o.country),
+        },
+      };
+    } catch {
+      returnAddress = { unreadable: true };
+    }
+  } else if (stored) {
+    returnAddress = stored;
+  }
+
+  return {
+    fromLine: readField(pref?.cardFromLine ?? null, { ownerId, field: "userPreference.cardFromLine" }),
+    returnAddress,
+    widthIn: pref ? Number(pref.cardLabelWidthIn) : DEFAULT_LABEL_WIDTH_IN,
+    heightIn: pref ? Number(pref.cardLabelHeightIn) : DEFAULT_LABEL_HEIGHT_IN,
+    font: resolveLabelFont(pref?.cardLabelFont),
+  };
+}
+
+/**
+ * Households that can be added as one card. Filtered like every household
+ * read: one with a private member is absent while the lock is closed, since
+ * its name and members would identify that person.
+ */
+export async function listCardHouseholdOptions(
+  ownerId: string,
+  scope: PrivacyScope,
+): Promise<{ id: string; name: string }[]> {
+  return prisma.household.findMany({
+    where: { ownerId, ...householdPrivacyWhere(scope) },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
+  });
 }

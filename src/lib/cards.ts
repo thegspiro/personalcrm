@@ -92,6 +92,19 @@ export function isValidCardYear(year: number, now: Date, timezone: string): bool
   return Number.isInteger(year) && year >= CARD_YEAR_MIN && year <= currentCardYear(now, timezone) + 1;
 }
 
+/**
+ * The year a card page asks for in `?year=` (or a route segment): exactly four
+ * digits naming a valid card year, otherwise this year in the account's
+ * timezone. A repeated parameter arrives as an array and is not a year.
+ */
+export function cardYearFromParam(raw: string | string[] | undefined, now: Date, timezone: string): number {
+  if (typeof raw === "string" && /^[1-9]\d{3}$/.test(raw)) {
+    const year = Number(raw);
+    if (isValidCardYear(year, now, timezone)) return year;
+  }
+  return currentCardYear(now, timezone);
+}
+
 export const LABEL_FONTS = ["script", "garamond", "playfair", "plain"] as const;
 export type LabelFont = (typeof LABEL_FONTS)[number];
 

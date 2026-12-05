@@ -26,7 +26,9 @@ describe("security response headers", () => {
 
     // Anything the closed lock is meant to hide must not survive in a browser
     // or proxy cache after it closes.
-    for (const source of ["/dating/:path*", "/unlock/:path*", "/settings/:path*"]) {
+    // Card pages hold names and notes; the label page puts every mailing
+    // address on one sheet.
+    for (const source of ["/dating/:path*", "/unlock/:path*", "/settings/:path*", "/cards/:path*"]) {
       expect(entries.find((entry) => entry.source === source)?.headers).toContainEqual({
         key: "Cache-Control",
         value: "private, no-store",

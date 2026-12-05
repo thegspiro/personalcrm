@@ -65,7 +65,11 @@ const nextConfig: NextConfig = {
     ];
     return [
       { source: "/:path*", headers: security },
-      ...["/dating/:path*", "/unlock/:path*", "/settings/:path*"].map((source) => ({
+      // Holiday cards: every card page names people, and the label page puts
+      // every mailing address on one sheet. Set here rather than in
+      // middleware, which owns the CSP header alone and need not grow a
+      // second job for one route.
+      ...["/dating/:path*", "/unlock/:path*", "/settings/:path*", "/cards/:path*"].map((source) => ({
         source,
         headers: [{ key: "Cache-Control", value: "private, no-store" }],
       })),
