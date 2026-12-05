@@ -368,7 +368,7 @@ describe.skipIf(!hasTestDatabase)("card actions", () => {
     await startYear();
     const card = await cardFor(id);
     const personalNote = underKeyB("Congratulations on the baby", "card.personalNote");
-    const fromLine = underKeyB("Love, Gabe", "card.fromLine");
+    const fromLine = underKeyB("Love, Sam", "card.fromLine");
     await prisma.card.update({ where: { id: card.id }, data: { personalNote, fromLine } });
 
     const result = await updateCardAction(form({ id: card.id, skipped: "true" }));
@@ -385,7 +385,7 @@ describe.skipIf(!hasTestDatabase)("card actions", () => {
     const id = await recipient({ contactIds: tom.id });
     await startYear();
     const card = await cardFor(id);
-    const fromLine = underKeyB("Love, Gabe", "card.fromLine");
+    const fromLine = underKeyB("Love, Sam", "card.fromLine");
     await prisma.card.update({ where: { id: card.id }, data: { fromLine } });
 
     const written = await updateCardAction(form({ id: card.id, personalNote: "See you in Maryland" }));
@@ -402,7 +402,7 @@ describe.skipIf(!hasTestDatabase)("card actions", () => {
   });
 
   it("leaves the settings' from line and return address byte-identical when the form does not carry them, without needing the key", async () => {
-    const cardFromLine = underKeyB("Love, Gabe", "userPreference.cardFromLine");
+    const cardFromLine = underKeyB("Love, Sam", "userPreference.cardFromLine");
     const cardReturnAddress = underKeyB(
       JSON.stringify({ line1: "1 Elm St", line2: null, city: "Falls Church", region: "VA", postalCode: "22046", country: "USA" }),
       "userPreference.cardReturnAddress",
@@ -427,14 +427,14 @@ describe.skipIf(!hasTestDatabase)("card actions", () => {
     const cardReturnAddress = underKeyB(JSON.stringify({ line1: "1 Elm St" }), "userPreference.cardReturnAddress");
     await prisma.userPreference.create({ data: { userId: ownerId, cardReturnAddress } });
 
-    const result = await saveCardSettingsAction(form({ cardFromLine: "Love, the Spiros" }));
+    const result = await saveCardSettingsAction(form({ cardFromLine: "Love, the Whitfields" }));
 
     expect(result.ok).toBe(true);
     const after = await prefs();
     expect(after?.cardReturnAddress).toBe(cardReturnAddress);
-    expect(after?.cardFromLine).not.toContain("Spiros");
+    expect(after?.cardFromLine).not.toContain("Whitfields");
     expect(readField(after!.cardFromLine, { ownerId, field: "userPreference.cardFromLine" })).toEqual({
-      value: "Love, the Spiros",
+      value: "Love, the Whitfields",
     });
   });
 
@@ -487,7 +487,7 @@ describe.skipIf(!hasTestDatabase)("card actions", () => {
   });
 
   it("stores NULL for an all-empty return address and an empty from line", async () => {
-    await saveCardSettingsAction(form({ returnLine1: "1 Elm St", cardFromLine: "Love, Gabe" }));
+    await saveCardSettingsAction(form({ returnLine1: "1 Elm St", cardFromLine: "Love, Sam" }));
 
     const result = await saveCardSettingsAction(
       form({
@@ -510,7 +510,7 @@ describe.skipIf(!hasTestDatabase)("card actions", () => {
   it("needs the key only when an encrypted field is in the form", async () => {
     delete process.env.DATA_ENCRYPTION_KEY;
 
-    const fromLine = await saveCardSettingsAction(form({ cardFromLine: "Love, Gabe", cardLabelFont: "plain" }));
+    const fromLine = await saveCardSettingsAction(form({ cardFromLine: "Love, Sam", cardLabelFont: "plain" }));
     const address = await saveCardSettingsAction(form({ returnCity: "Falls Church" }));
 
     expect(fromLine).toMatchObject({ ok: false, error: KEY_MISSING });

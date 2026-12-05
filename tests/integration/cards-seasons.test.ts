@@ -640,16 +640,16 @@ describe.skipIf(!hasTestDatabase)("card seasons and the year view", () => {
     const card = await cardFor(id);
 
     expect(
-      (await updateCard(ownerId, UNLOCKED, card.id, { personalNote: "Lovely to see you", fromLine: "The Spiros" }, NOW))
+      (await updateCard(ownerId, UNLOCKED, card.id, { personalNote: "Lovely to see you", fromLine: "The Whitfields" }, NOW))
         .ok,
     ).toBe(true);
     const written = await cardFor(id);
     expect(written.personalNote).not.toContain("Lovely");
-    expect(written.fromLine).not.toContain("Spiros");
+    expect(written.fromLine).not.toContain("Whitfields");
     expect(readField(written.personalNote, { ownerId, field: "card.personalNote" })).toEqual({
       value: "Lovely to see you",
     });
-    expect(readField(written.fromLine, { ownerId, field: "card.fromLine" })).toEqual({ value: "The Spiros" });
+    expect(readField(written.fromLine, { ownerId, field: "card.fromLine" })).toEqual({ value: "The Whitfields" });
 
     expect((await updateCard(ownerId, UNLOCKED, card.id, { skipped: true }, NOW)).ok).toBe(true);
     const toggled = await cardFor(id);

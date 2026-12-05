@@ -416,7 +416,7 @@ describe.skipIf(!hasTestDatabase)("account export", () => {
           cardTypeId: type.id,
           cardTypeLabel: type.label,
           personalNote: seal("card.personalNote", "Congrats on the baby"),
-          fromLine: seal("card.fromLine", "Love, the Spiros"),
+          fromLine: seal("card.fromLine", "Love, the Whitfields"),
         },
       });
       await prisma.userPreference.create({
@@ -493,7 +493,7 @@ describe.skipIf(!hasTestDatabase)("account export", () => {
         recipientId: recipient.id,
         cardTypeLabel: type.label,
         personalNote: "Congrats on the baby",
-        fromLine: "Love, the Spiros",
+        fromLine: "Love, the Whitfields",
         labelPrintedAt: null,
         sentAt: null,
         skipped: false,
