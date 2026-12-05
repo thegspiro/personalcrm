@@ -156,7 +156,7 @@ async function passLabelGate(page: Page) {
   ).toBeVisible();
   const gate = page.getByRole("button", { name: "Show labels" });
   if (await gate.isVisible()) {
-    await page.getByLabel("Password").fill(ACCOUNT.password);
+    await page.getByLabel("Password", { exact: true }).fill(ACCOUNT.password);
     await gate.click();
     await expect(gate).toHaveCount(0);
   }
@@ -345,7 +345,9 @@ test("the label page asks for the password first, is never cached, and marks lab
   // Content-Security-Policy: collect every violation the browser reports.
   const consoleViolations: string[] = [];
   page.on("console", (message) => {
-    if (/Content Security Policy|Content-Security-Policy/i.test(message.text())) {
+    if (
+      /Content Security Policy|Content-Security-Policy/i.test(message.text())
+    ) {
       consoleViolations.push(message.text());
     }
   });
@@ -353,7 +355,9 @@ test("the label page asks for the password first, is never cached, and marks lab
     const store = window as unknown as { __cspViolations: string[] };
     store.__cspViolations = [];
     document.addEventListener("securitypolicyviolation", (event) => {
-      store.__cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`);
+      store.__cspViolations.push(
+        `${event.violatedDirective} ${event.blockedURI}`,
+      );
     });
   });
   await ensureSignedIn(page);
@@ -365,7 +369,7 @@ test("the label page asks for the password first, is never cached, and marks lab
 
   // Only the password form: no label, and no address anywhere in the
   // document, the serialised payload included.
-  await expect(page.getByLabel("Password")).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: /^Label for / })).toHaveCount(
     0,
   );
@@ -373,7 +377,7 @@ test("the label page asks for the password first, is never cached, and marks lab
   expect(gated).not.toContain(STREET_ONE());
   expect(gated).not.toContain(STREET_TWO());
 
-  await page.getByLabel("Password").fill(ACCOUNT.password);
+  await page.getByLabel("Password", { exact: true }).fill(ACCOUNT.password);
   await page.getByRole("button", { name: "Show labels" }).click();
 
   const one = page.getByRole("region", {
@@ -390,7 +394,10 @@ test("the label page asks for the password first, is never cached, and marks lab
   await expect(two).toContainText(STREET_TWO());
   await page.evaluate(() => document.fonts.ready);
   expect(
-    await page.evaluate(() => (window as unknown as { __cspViolations: string[] }).__cspViolations),
+    await page.evaluate(
+      () =>
+        (window as unknown as { __cspViolations: string[] }).__cspViolations,
+    ),
   ).toEqual([]);
   expect(consoleViolations).toEqual([]);
 
