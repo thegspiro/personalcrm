@@ -58,7 +58,10 @@ container start, so the credentials need DDL rights.
 MariaDB container this way. Compose requires `AUTH_SECRET` in your `.env`
 (`openssl rand -base64 48`) and refuses to start without it — the container
 would otherwise generate one into `/config/secrets.json`, and being explicit
-keeps the secret with the stack that owns the database.
+keeps the secret with the stack that owns the database. `DATA_ENCRYPTION_KEY`
+(holiday card text) is optional there: left empty, the container generates one
+into `/config/secrets.json`, so keep that folder, or set the variable in `.env`
+and back the value up apart from your database backups.
 
 ## Behind a reverse proxy
 
@@ -93,7 +96,10 @@ init-perms → init-preflight → init-mariadb → svc-mariadb → init-db-ready
    rather than surfacing as a failure three services later; see
    [troubleshooting](troubleshooting.md).
 3. `/config/secrets.json` is generated (mode `0600`) with a random database
-   password and `authSecret`.
+   password, `authSecret` and `dataEncryptionKey`. An existing file gains
+   whichever of these it lacks and keeps the rest. A `DATA_ENCRYPTION_KEY` in
+   the environment is used in place of the generated one, and one shorter than
+   32 characters stops the boot here.
 4. MariaDB initialises its data directory under `/config/db`.
 5. `prisma migrate deploy` applies every pending migration.
 6. The app and backup scheduler start. The scheduler waits until `BACKUP_TIME`
@@ -112,8 +118,8 @@ docker pull ghcr.io/thegspiro/personalcrm:latest
 # then recreate the container
 ```
 
-That is the whole procedure. Because `secrets.json` persists, sessions and the
-database survive image replacement, and `init-migrate` applies any new
+That is the whole procedure. Because `secrets.json` persists, sessions, the
+database and the data encryption key survive image replacement, and `init-migrate` applies any new
 migrations before the app is allowed to serve. New default taxonomy terms
 introduced by a release are backfilled onto existing accounts at boot, without
 overwriting anything you have renamed.
@@ -159,7 +165,9 @@ backup is removed and older completed backups remain.
 
 These dumps are **not encrypted** and do not include `uploads/` or
 `secrets.json`. Restrict and encrypt the host destination, and continue backing
-up all of `/config`. For external databases the same service uses
+up all of `/config`. Holiday card text in a dump is encrypted, and the key for it
+lives in `secrets.json`, so a dump alone cannot be read without that key kept
+apart from it ([backup.md](backup.md#the-data-encryption-key)). For external databases the same service uses
 `DATABASE_URL`; credentials are passed in a temporary mode-`0600` option file,
 not arguments or logs. See [backup.md](backup.md) for manual backup, exact
 retention semantics, and a restore procedure.

@@ -47,7 +47,8 @@ packaged as one container with the database built in.
 - **Recording the past is a first-class case.** Backdating an interaction never
   reads as "spoke today"; half-remembered dates stay half-remembered.
 - **Privacy is enforced in the query layer**, not in components, and it is an
-  access gate rather than encryption.
+  access gate rather than encryption. The one exception is holiday card text,
+  which is also encrypted at rest under its own key; mailing addresses are not.
 - **Mobile-first**, with horizontal overflow and input font size covered by a
   permanent end-to-end test rather than by good intentions.
 
@@ -63,6 +64,7 @@ packaged as one container with the database built in.
 | Ideas | `/ideas` | Conversation starters, and plans — things to do with someone |
 | Follow-ups | `/tasks` | Due contact cadences and manual tasks in separate sections |
 | Gifts | `/gifts` | Both directions |
+| Cards | `/cards` | Holiday cards: a standing list of who gets one, a year at a time, standard messages and personal notes, mailing labels. Card text is encrypted at rest under `DATA_ENCRYPTION_KEY` |
 | Places | `/locations` | Venues shared by interactions and plans; who you saw there, what is planned, and an optional address lookup |
 | Settings | `/settings` | Account, Look, Fields, Types, Tags, Home, Reminders, Quick add, Places, Privacy, Data (export, import, calendar subscription), App |
 | Welcome | `/welcome` | First-run onboarding, once per account |
@@ -84,6 +86,9 @@ Documented so nobody assumes a feature works:
 | **The calendar feed is a rolling window** | The subscription carries one month back and thirteen months forward, re-fetched on your calendar app's schedule, rather than an endless recurring rule. Every annual date therefore appears, but looking years ahead in your calendar will not show them. Interactions are left out entirely — a subscription is for what is coming |
 | **The calendar feed omits what is private** | Whoever fetches it is not signed in and cannot unlock, so it is built as though the lock were closed. For an account that uses the privacy marker the feed is deliberately incomplete; see [privacy.md](privacy.md#the-calendar-subscription) |
 | **A reminder is given up on after about four hours** | Five attempts, paced by the hourly scheduler. A channel that is unreachable for longer than that loses whatever was owed in the window; the reminders are not re-sent when it comes back. Settings → Reminders now counts them, and pauses a channel after three, so the loss is at least visible rather than silent |
+| **Mailing addresses are not encrypted** | Holiday card names, notes and messages are encrypted at rest, but the mailing address a card uses is the person's ordinary `Address` row, which is plain text like every other address. Encrypting addresses is planned and is not implemented. See [privacy.md](privacy.md#holiday-cards-encrypted-text-and-the-lock) |
+| **Holiday card data cannot be imported** | The JSON export carries cards, decrypted, but import reads only vCard and CSV. A restore of card data is a database restore, with the same `DATA_ENCRYPTION_KEY` |
+| **The data encryption key cannot be changed** | Changing `DATA_ENCRYPTION_KEY` after card data exists is not supported; text written under the old key reads as "Can't be read with the current key" until it is re-entered. There is no rotation tool, and no recovery if the key is lost |
 | **Offline writes** | Deliberately absent. Non-GET requests go straight to the network and fail honestly rather than pretending something was saved |
 
 The project is under active development and nothing has been tagged as a

@@ -66,8 +66,8 @@ current password, and relies on the database uniqueness constraint; like
 confirmed, so a request in flight on a session a password change has just
 revoked cannot still move the sign-in address. Password
 changes reuse the signup strength and bcrypt helpers, preserve the current
-session, revoke every other session, and clear `privacyUnlockedAt` on the
-preserved session — which is also re-keyed, so copies of its cookie stop
+session, revoke every other session, and clear `privacyUnlockedAt` and the
+label page's `reauthenticatedAt` on the preserved session — which is also re-keyed, so copies of its cookie stop
 resolving. The write is conditional on the row still carrying the hash that was
 just confirmed, so of two changes racing only one applies: written blindly, the
 loser's session sweep ended the winner's newly issued session and left the
@@ -83,7 +83,7 @@ and explicitly exclude the current token hash.
 | `previewImport` | Reads a `.vcf` or `.csv` and says what would happen. Writes nothing. Flags rows that match somebody already here, and rows that repeat within the file itself |
 | `commitImport` | Writes the confirmed rows. Parses the file **again** rather than trusting what the browser sends back — the client chooses which rows, never what is in them, so nothing absent from the file can be written by a crafted request. Imported contacts are never private; activity columns are seeded through `contact-activity.ts` rather than written directly |
 | `exportAccount` | Returns the file rather than serving one. There is no route handler for it by design — a download the signed-in browser can assemble itself does not need one, and doing it this way keeps the export out of the service worker's fetch handling. Refuses outright while the privacy lock is closed over an account that holds anything private: every read here filters those rows, so an export built the same way would be a file that claims to be everything and silently is not |
-| `mergeDuplicate` | Folds one contact into another, permanently. Lock-gated. Takes a **side** per field, never a value — the server reads the answer off the record that was chosen, so a crafted request can at worst pick the other person's real answer. A date's precision travels with the date (invariant 8) |
+| `mergeDuplicate` | Folds one contact into another, permanently. Lock-gated. Takes a **side** per field, never a value — the server reads the answer off the record that was chosen, so a crafted request can at worst pick the other person's real answer. A date's precision travels with the date (invariant 8). Holiday card memberships move to the survivor |
 | `dismissDuplicate` | Records that two people are not the same, so the scan stops offering them. Lock-gated |
 | `startTwoFactorEnrolment` | Confirms the account password, then returns the key to show once. Refuses while a confirmed factor exists — re-enrolling is disabling and enrolling again, said explicitly |
 | `confirmTwoFactorEnrolment` | Proves the authenticator holds the same secret and returns the recovery codes. Until this succeeds nothing gates a sign-in |
@@ -100,7 +100,12 @@ and explicitly exclude the current token hash.
 `snoozeContact`, `deleteContact`, `setContactArchived`.
 
 `deleteContact` sweeps the contact's `CustomFieldValue` rows explicitly —
-`entityId` is not a foreign key, so nothing cascades.
+`entityId` is not a foreign key, so nothing cascades. In the same transaction it
+reads which holiday cards the person is on, deletes them, and then removes any
+card recipient left with no one on it (`removeMemberlessRecipients`), with its
+cards in every year. That sweep takes no privacy scope on purpose: counting
+members through a closed lock would read a recipient whose only remaining
+person is private as empty and delete it.
 
 `createContact` and `updateContact` accept an `avatar` file and `updateContact`
 a `removeAvatar` flag. The bytes are checked for being a whole JPEG, PNG or WebP
@@ -718,7 +723,10 @@ nothing and every read of cards goes through the recipient.
 
 `deleteTerm` refuses while the term is still referenced — the foreign keys
 would null the reference or cascade the row away. `setTermActive(false)` is the
-supported alternative. A relationship type keeps its reciprocal paired in both
+supported alternative. The guard counts every table that points at a term of
+that kind — for a card type, its recipients, its cards and its season messages;
+for a happening type, its happenings. It is deliberately not filtered by the
+lock. A relationship type keeps its reciprocal paired in both
 directions, and `metadata` is not editable from the UI because family tiers and
 pipeline ordering are read from it by code.
 

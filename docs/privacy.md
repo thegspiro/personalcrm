@@ -13,9 +13,28 @@ Three separate mechanisms, often confused with each other:
 An **access gate** against someone holding your already-unlocked device — a
 partner, a colleague, a borrowed laptop.
 
-**It is not encryption.** Every row is stored in plain text. Anyone who can read
-`/config` or a database backup can read this data whether or not a PIN is set.
-The setup screen says so rather than implying protection it does not have.
+**It is not encryption, and most of the database is plain text.** Anyone who can
+read `/config` or a database backup can read your people, interactions, notes,
+addresses and everything else the lock hides, whether or not a PIN is set. The
+setup screen says so rather than implying protection it does not have.
+
+Three groups of things are encrypted, under two different secrets, and none of it is
+what the lock protects:
+
+- **Holiday card text** is encrypted under `DATA_ENCRYPTION_KEY`: recipient
+  envelope and greeting names and notes, the standard message for each card
+  type, a card's personal note and from line, and the account's card from line
+  and return address. [Holiday cards](#holiday-cards-encrypted-text-and-the-lock)
+  says what that does and does not protect. **Mailing addresses are not among
+  them**: they are the `Address` rows on each person's profile, still plain
+  text. Encrypting them is planned and is not implemented.
+- A stored **AI key** and **notification channel credentials**, under keys
+  derived from `AUTH_SECRET` ([Where the key lives](#where-the-key-lives)).
+- A **two-factor secret**, and the **calendar subscription token**, under an
+  `AUTH_SECRET`-derived key as well.
+
+Everything else, including a private contact's name and notes, is readable by
+anyone who can read the database.
 
 Two design decisions carry the whole thing:
 
@@ -329,6 +348,127 @@ relative time makes ten minutes and twenty hours both read as "today" when only
 one of them should worry you. The worker is network-first rather than
 cache-first for the same reason: a cadence computed from a week-old copy will
 tell you someone is fine when they are not.
+
+## Holiday cards: encrypted text and the lock
+
+The holiday card list names people and writes down what you say to them, and it
+sits beside their mailing addresses. Two separate mechanisms cover it, and they
+protect against different people.
+
+### What is encrypted, and what is not
+
+Encrypted with AES-256-GCM, under `DATA_ENCRYPTION_KEY`
+([`data-encryption.ts`](../src/server/crypto/data-encryption.ts)):
+
+- a recipient's **envelope name**, **greeting name** and **notes**;
+- each year's **standard message** for a card type;
+- a card's **personal note** and **from line**;
+- the account's **card from line** and **return address** (stored as one
+  encrypted value, so even which parts are filled in cannot be read from the
+  database).
+
+Not encrypted: ids, the year, a card's type and the label saved with it, dates,
+the printed, sent and skipped flags, the active flag, and the label size and
+font. The counts, filters and the list's ordering need the database to read
+those.
+
+**Mailing addresses are not encrypted.** A card points at the existing
+[`Address`](data-model.md#address) row of one of its people, and that row is
+plain text like every other address in the app. Encrypting addresses is a planned
+follow-up and is not implemented; until it ships, anyone who can read
+the database can read every address a label would print.
+
+Each value is bound to the account and the field it was written for, so a
+ciphertext copied into another account's row or another column fails to decrypt
+instead of surfacing there. A stored value is never plain text: with the key
+missing the card pages stop and say why, and nothing falls back to writing
+unencrypted or blanks what it cannot read.
+
+### The key, and what it protects
+
+`DATA_ENCRYPTION_KEY` is a separate value from `AUTH_SECRET`, so rotating the
+session secret does not touch card text and the reverse. The environment value
+wins. With none set, the container generates one into `/config/secrets.json`
+(`dataEncryptionKey`) on first boot — an existing install gains it on the first
+boot after upgrading, and nothing already in the file changes. A value shorter
+than 32 characters stops the container at startup, naming the variable and
+never printing the value.
+
+It protects a **copied database file or dump that does not come with the key**:
+a stolen backup, a decommissioned disk, a database administrator who is not
+also the host's. It does **not** protect against someone who controls the server
+or holds a signed-in session. The app holds the key to read the text for you,
+so whoever runs the app, or reads its environment or `/config/secrets.json`, or
+is signed in as you, can read it. A dump taken with the key beside it in the
+same folder is no better protected than no encryption at all, which is why the
+key belongs in a different place from your database backups
+([Backup](backup.md#the-data-encryption-key)).
+
+**Losing the key loses the encrypted card text permanently.** There is no
+recovery path; the app does not hold a second copy. **Changing the key after
+card data exists is not supported**: text written under the old one then shows
+as "Can't be read with the current key". It is left exactly as stored and is
+never overwritten, by a save of anything else or by the label page, unless you
+type it in again.
+
+### The lock and cards
+
+The card pages follow the lock through `cardRecipientPrivacyWhere`
+([`where.ts`](../src/server/privacy/where.ts)): a recipient with **any** private
+person on it is hidden whole while the lock is closed, and so are its cards in
+every year. The envelope line and greeting name the people on it, so a mixed
+public and private card would identify the private person even with the member
+list filtered. The recipient is hidden from the list, from every count on the
+year view, from the life-event prompts beside each card, and from the label
+page; the usage tallies on Settings → Types for card types go through the same
+fragment. As with every type, the guard that refuses to delete a card type in
+use is not filtered, so a closed lock cannot delete a type that a hidden card
+points at.
+
+A person may be on more than one card (a family card and a card of their own, say), and
+the app never says "already on your list". A uniqueness rule would turn that
+message into a way of discovering a card the lock is hiding, so adding someone
+always works and the profile's "Add to card list" never reports whether they
+already are. Seasons are started for hidden recipients too, because a row
+nobody can read without unlocking discloses nothing, and the number of cards
+created is not shown for the same reason.
+
+### The label page
+
+The label page puts every recipient's name and address on one sheet, so it asks
+for your account password first. The password goes through the existing
+throttled check used elsewhere for re-entry, and a correct answer opens a
+**ten-minute** window on the server-side session row (`Session.reauthenticatedAt`),
+not in a cookie, so a client cannot claim it and it dies with the session.
+Changing the password and signing in again both clear it. Nothing about a label
+is read before the window is checked, and marking labels printed in bulk needs it
+too. Setting one card's printed flag by hand does not: it reveals no address.
+
+Every page under `/cards` is sent `Cache-Control: private, no-store`
+([`next.config.ts`](../next.config.ts)), and no card page opts into the offline
+cache.
+
+### Export, merge, delete and archive
+
+**Export** includes the card data under `cards`, decrypted, and the export file
+itself is not encrypted (see [Export, import, and the lock](#export-import-and-the-lock)).
+It stays refused while the lock is closed. There is no import of card data.
+
+**Merging two people** moves card memberships to the survivor. If both were on
+one card it keeps a single membership. **Deleting a person** removes them from
+every card; a card left with no people is deleted with its history in every
+year, in the same transaction and whether or not the lock is open, while a card
+that still has someone on it stays. **Archiving** a person keeps their cards: the list notes that someone on the
+card is archived, and nothing is removed.
+
+### Label fonts
+
+Labels can print in one of four faces. Three are open-licensed families
+(Dancing Script, EB Garamond, Playfair Display, under the SIL Open Font License
+1.1) whose files ship in the image under `public/fonts/cards/` beside their
+license texts and are served by the app itself; the fourth uses the system
+font. Nothing is fetched from a font service, and the Content-Security-Policy
+allows fonts from the app's own origin only.
 
 ## Optional assisted reading
 
@@ -1139,4 +1279,4 @@ internet.
   you create an address, and what it can retrieve is bounded by a permanently
   closed privacy lock — [the calendar
   subscription](#the-calendar-subscription).
-- No third-party fonts, scripts or asset CDNs at runtime.
+- No third-party fonts, scripts or asset CDNs at runtime. The holiday card label fonts are bundled and served by the app, never fetched from a font service.

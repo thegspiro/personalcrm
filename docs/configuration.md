@@ -11,9 +11,10 @@ Everything the app reads from its environment, and everything it keeps on disk.
 | `APP_URL` | — | Behind HTTPS | Your external URL, e.g. `https://crm.example.com`. Session cookies are marked `secure` only when this starts with `https://`, so sign-in fails silently behind a TLS proxy if it is unset. It is also the address a Gotify reminder links back to, and the address the calendar subscription URL is built on — without it the URL is built from the request's own host, which is the wrong answer if you administer the app on `localhost` and subscribe from elsewhere |
 | `DATABASE_URL` | generated | No | Set it and the bundled MariaDB never starts. Format: `mysql://user:password@host:3306/personalcrm` |
 | `AUTH_SECRET` | generated | No (container) / Yes (bare) | 32+ random bytes. Signs sessions **and** derives the keys that encrypt a stored AI key and every notification channel credential. Generated into `/config/secrets.json` on first boot. Rotating it signs everyone out, makes a stored AI key undecryptable — treated as no key — and **stops reminder delivery** on any channel with a saved password or token until it is re-entered |
+| `DATA_ENCRYPTION_KEY` | generated | No (container) / Yes, for cards (bare) | 32+ characters; `openssl rand -base64 48` makes a good one. Encrypts holiday card text at rest: names, notes, messages, from lines and the return address. **Mailing addresses are not encrypted.** Separate from `AUTH_SECRET`. A value set here wins; otherwise the container generates one into `/config/secrets.json` on first boot, and an existing install gains one on the first boot after upgrading, leaving everything already in the file alone. A value shorter than 32 characters **stops the container at startup**. [`.env.example`](../.env.example) ships it empty. **Back it up apart from your database backups: losing it loses the encrypted card text for good.** Changing it after card data exists is not supported — text written under the old key shows as "Can't be read with the current key" and is never overwritten unless re-entered. Without a key the card pages say so and stop; the rest of the app is unaffected. See [privacy.md](privacy.md#holiday-cards-encrypted-text-and-the-lock) |
 | `CSP_REPORT_ONLY` | `false` | No | Send the Content-Security-Policy as `Content-Security-Policy-Report-Only` instead of enforcing it. The escape hatch for a deployment the policy trips: violations are reported to the browser console and nothing is blocked. Enforcing is the default because a report-only policy mitigates nothing |
 | `TRUSTED_PROXY_HOPS` | `0` | Behind a proxy | How many reverse proxies sit in front of the app. `0` ignores `X-Forwarded-For` entirely, which is correct for a directly-reached install and means sign-in throttling counts per email address rather than per client. Set `1` behind a single proxy so the throttle can tell clients apart — see [privacy.md](privacy.md#which-client-an-attempt-is-counted-against). Anything that is not a whole number is read as `0` |
-| `DISABLE_SIGNUP` | `false` | No | Set `true` once your accounts exist. The first-run wizard still works on an empty instance |
+| `DISABLE_SIGNUP` | `false` | No | Set `true` once your accounts exist. The first-run wizard still works on an empty instance. It ships `false`, so an install reachable from the internet should set it once accounts exist, or anyone who finds the sign-up page can register |
 | `TZ` | `Etc/UTC` (image) | No | Container clock. Note the account's own `UserPreference.timezone` is what every reminder and "overdue" calculation actually uses — this only affects logs and the default for a brand-new account |
 | `LOG_LEVEL` | `info` (production) / `debug` | No | `debug`, `info`, `warn`, `error` or `silent`. A value that is none of these falls back to the default rather than refusing to boot |
 | `LOG_FORMAT` | `text` | No | `text` or `json`. `text` keeps the `[scope]` prefix the log has always carried, with a timestamp and level in front of it; `json` writes one object per line for a log shipper. Either way, a password inside a connection string and any field named after a secret are masked before the line is written |
@@ -140,7 +141,7 @@ licence condition, not a courtesy, and appears in the settings panel.
 | --- | --- | --- |
 | `db/` | MariaDB data directory | **Yes** |
 | `uploads/` | Contact avatars, stored under random server-generated names and served only through the authenticated, privacy-filtered avatar endpoint | **Yes** |
-| `secrets.json` | `authSecret` + `dbPassword`, mode `0600` | **Yes — without it the database is unreadable** |
+| `secrets.json` | `authSecret`, `dbPassword` and `dataEncryptionKey`, mode `0600` | **Yes — without it the database is unreadable, and without `dataEncryptionKey` the encrypted holiday card text is unreadable for good** |
 | `backups/` | Daily atomic, gzip-compressed MariaDB dumps; mode `0600`, retained for 30 days by default | **Yes, but dumps are not encrypted and omit uploads/secrets** |
 | `logs/` | MariaDB error log | No |
 | `cache/` | Scratch | No |
@@ -148,7 +149,10 @@ licence condition, not a courtesy, and appears in the settings panel.
 Back up the whole folder. Automatic dump files are plaintext and may contain private records; encrypt the
 backup destination. `secrets.json` is generated once and reused, which is
 why sessions and the database survive an image upgrade — losing it while keeping
-`db/` leaves you with a database nobody can log into.
+`db/` leaves you with a database nobody can log into. The dumps in `backups/`
+leave `secrets.json` out, so they restore only beside a copy of it; keep that
+copy, and in particular `dataEncryptionKey`, somewhere other than where the dumps
+go ([backup.md](backup.md#the-data-encryption-key)).
 
 ## Per-account settings (not environment)
 

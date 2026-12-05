@@ -5,7 +5,7 @@ schema rather than in prose.
 
 - **Engine:** MariaDB (Prisma `mysql` provider), `utf8mb4`
 - **Source of truth:** [`prisma/schema.prisma`](../prisma/schema.prisma)
-- **Tables:** 37 · **Enums:** 21 · **Migrations:** 22
+- **Tables:** 52 · **Enums:** 23 · **Migrations:** 35
 - **Primary keys:** `cuid()` strings unless the table is a join table (composite)
   or a per-user singleton (`UserPreference`, `DashboardLayout` key on `userId`).
 
@@ -49,6 +49,12 @@ Every relation into `Contact` uses this shape — `Relationship` (both ends),
 `DateEntry`, `Plan`, `Flag`, `AssociateLink`, `AssociateNote` (its source)
 and `ContactTag` — along with `ContactTag` → `Tag`, `LocationAlias` →
 `Location`, and `AssociateLink` / `AssociateNote` → `Associate`.
+
+The holiday card tables take the same shape: `CardRecipientMember` keys both
+sides on `(ownerId, …)`, and `Card` and `CardSeasonMessage` key their season, and
+`Card` its recipient, the same way. Two references to a card row are the
+exception — the mailing address and the card type — and are described under
+[Holiday cards](#holiday-cards).
 
 The four join tables that name a contact and something else —
 `InteractionParticipant`, `InteractionMention`, `LifeEventParticipant` and
@@ -147,6 +153,7 @@ token; only its SHA-256 hash is stored.
 | `userAgent` | `varchar(255)?` | |
 | `ip` | `varchar(64)?` | |
 | `privacyUnlockedAt` | `datetime?` | When the privacy lock was last opened **on this session**. Server-side so a client cannot claim to be unlocked, and so unlock state dies with the session |
+| `reauthenticatedAt` | `datetime?` | When the account password was last re-entered **on this session**, for the holiday card label page. Counts for ten minutes. Server-side for the same reason as the unlock, and cleared when the password changes (the surviving session is re-keyed) and never set on a new sign-in. Null on every existing session |
 
 Indexes: `userId`, `expiresAt` (the expiry sweep at boot).
 
@@ -234,6 +241,10 @@ One row per user, PK is `userId`.
 | `homeAddress` / `homeCity` / `homeRegion` / `homeCountry` | `varchar(500)?` / `varchar(120)?` ×3 | — | Where you are, for the lookup to search and for the row to be recognisable |
 | `homeLatitude` / `homeLongitude` | `decimal(10,7)?` | — | The only load-bearing half. A pair or nothing |
 | `distanceUnit` | `varchar(8)` | `mi` | `mi` or `km`. Matches the other shipped defaults rather than guessing |
+| `cardFromLine` | `text?` | — | **Encrypted.** The line holiday cards are signed from, unless one card overrides it |
+| `cardReturnAddress` | `text?` | — | **Encrypted.** One JSON value — `line1`, `line2`, `city`, `region`, `postalCode`, `country` — rather than six columns, so which parts are filled in cannot be read from the database either |
+| `cardLabelWidthIn` / `cardLabelHeightIn` | `decimal(4,2)` | `3.00` / `2.00` | Label size in inches. Not encrypted |
+| `cardLabelFont` | `varchar(16)` | `script` | Which bundled font a label prints in: `script`, `garamond`, `playfair` or `plain`. Not encrypted; anything else is read as `script` |
 
 Your home base lives here rather than in `Location` deliberately: a home is the
 point distances are counted from, not a venue with a history, and putting it in
@@ -319,7 +330,7 @@ adding a type is a row edit, not a migration.
 Unique: `(ownerId, kind, slug)`. Indexes: `(ownerId, kind, sortOrder)`,
 `inverseTermId`.
 
-`TaxonomyKind` values (12 shown in Settings, plus `PLAN_CATEGORY`):
+`TaxonomyKind` values (14, all shown in Settings):
 
 | Kind | What it names |
 | --------------------- | ---------------------------------------------------------------- |
@@ -336,6 +347,7 @@ Unique: `(ownerId, kind, slug)`. Indexes: `(ownerId, kind, sortOrder)`,
 | `DATE_ACTIVITY_TYPE` | What you did on a date |
 | `PLAN_CATEGORY` | Kinds of thing to do — a place, a film, a show, something to try |
 | `HAPPENING_TYPE` | What someone has on — a trip, a deadline, visitors staying |
+| `CARD_TYPE` | What a holiday card says on the front — seeded as Merry Christmas, Happy Holidays and Happy Hanukkah; the label is the greeting itself |
 
 Defaults live in [`src/server/taxonomy/defaults.ts`](../src/server/taxonomy/defaults.ts)
 and are provisioned per account at signup **and backfilled on every boot**, so a
@@ -442,6 +454,12 @@ house is not one.
 
 Same privacy shape as `ContactMethod` — no `ownerId`, no `isPrivate`, scoped
 through the contact.
+
+**Addresses are plain text.** A holiday card's mailing address is one of these
+rows, not a copy of it, so editing an address on a profile changes the label,
+and it is as readable in the database as it has always been. The card text
+around it is encrypted ([Holiday cards](#holiday-cards)); the address itself is
+not. Encrypting addresses is planned and is not implemented.
 
 ### `Tag` / `ContactTag`
 
@@ -810,6 +828,107 @@ rather than kept in client state — a dismissal that reappears next session is
 worse than none. Held as an **unordered** pair (smaller id first) so it survives
 whichever way round the suggestion is phrased. PK
 `(ownerId, aContactId, bContactId)`.
+
+---
+
+## Holiday cards
+
+A standing list of who gets a card, a season for each year, a standard message
+for each card type in each season, and one card for each recipient in each
+season. Five tables, all additive: no existing column was re-expressed. The
+design is in
+[`docs/superpowers/specs/2026-12-04-holiday-cards-design.md`](superpowers/specs/2026-12-04-holiday-cards-design.md),
+with the label font addendum under
+[`docs/superpowers/plans/`](superpowers/plans/2026-12-04-holiday-cards-label-fonts-addendum.md).
+
+**Encrypted columns.** Those marked *Encrypted* below hold AES-256-GCM
+ciphertext under `DATA_ENCRYPTION_KEY`, bound to the owner and the field, in
+`text` columns. They never hold plain text, and a value that cannot be read is
+shown as unreadable and never overwritten unless the user re-enters it. Ids,
+years, card types, dates and status flags stay readable because the counts and
+filters need the database to read them. What the key does and does not protect
+is in [privacy.md](privacy.md#holiday-cards-encrypted-text-and-the-lock).
+
+### `CardRecipient`
+
+One entry on the standing list: who a card goes to, however many people that
+is. Carries `ownerId` and `@@unique([ownerId, id])`.
+
+| Column | Notes |
+| --- | --- |
+| `envelopeName` | **Encrypted.** The name line on the envelope |
+| `greetingName` | **Encrypted.** How the card inside opens |
+| `notes` | **Encrypted**, nullable |
+| `cardTypeId` | → `TaxonomyTerm`, `SET NULL`. The usual card type; one year's card can override it |
+| `addressId` | → `Address`, `SET NULL`. One member's existing address, not a copy. Clears when that address is deleted |
+| `isActive` | Off the list without losing its history |
+
+The names belong to the recipient and are not derived from its members, because
+"The Whitfields" and "Dear Tom and Ann" are written by hand. They are not saved
+per year: a past year shows today's names, so a removed or private person's name
+cannot linger in an old season.
+
+`addressId` and `cardTypeId` are single-column keys, not the same-owner
+composite: `SET NULL` needs every column of a key nullable and `ownerId` is not,
+and `Address` carries no `ownerId` at all. The card service checks the owner of
+both before it writes either.
+
+### `CardRecipientMember`
+
+One person on a card. PK `(recipientId, contactId)`, plus `ownerId` and
+`sortOrder`, the order the names are suggested in. Both keys are same-owner
+composites, `(ownerId, recipientId)` and `(ownerId, contactId)`, cascading.
+
+There is deliberately **no rule that a person appears on one card only**. A
+person may be on any number of cards, so the app can never say "already on
+your list" — that message would reveal a card the lock is hiding.
+
+### `CardSeason`
+
+One year of cards for one account. Unique `(ownerId, year)`. A year from 1990
+through next year, in the account's timezone, can be started, so a past
+season can be created after the fact.
+
+### `CardSeasonMessage`
+
+The standard message for one card type in one season.
+
+| Column | Notes |
+| --- | --- |
+| `seasonId` | → `CardSeason` via `(ownerId, seasonId)`, cascade |
+| `cardTypeId` | → `TaxonomyTerm`, **cascade**: a message belongs to its type. Deleting a type that a message points at is refused by the Settings guard, so the cascade only fires for a type nothing else uses |
+| `body` | **Encrypted** |
+
+Unique `(seasonId, cardTypeId)`.
+
+### `Card`
+
+One recipient in one season. Unique `(seasonId, recipientId)`. Season and
+recipient are same-owner composite keys, cascading.
+
+| Column | Notes |
+| --- | --- |
+| `cardTypeId` | → `TaxonomyTerm`, `SET NULL`. This year's type, starting as the recipient's usual one |
+| `cardTypeLabel` | `varchar(96)?` A plain copy of the type's label when the card was made or sent, so renaming or deleting a type does not rewrite past years. Not encrypted |
+| `personalNote` | **Encrypted**, nullable |
+| `fromLine` | **Encrypted**, nullable. Overrides the account's from line for this card |
+| `labelPrintedAt` | `datetime?` Set when the label is printed, or by hand; clearing it puts the card back in the unprinted run |
+| `sentAt` | `datetime?` |
+| `skipped` | `bool`. Out of this year's run, and out of every count |
+
+No code branches on a card type; it is data like every other type.
+
+### What deleting does to cards
+
+| Deleting or changing… | Effect on cards |
+| --- | --- |
+| A `Contact` | Their memberships go. A recipient left with **no** member is deleted, with its cards in every season, by `removeMemberlessRecipients` in the same transaction as the delete — without reading the lock, so a recipient whose only remaining person is private is not mistaken for empty. A recipient that still has someone stays, its `addressId` cleared if the address was theirs |
+| Two contacts merged | `moveCardMemberships` repoints the loser's memberships to the survivor; a card holding both keeps one membership, in the survivor's place in the order. Their addresses move with their ids unchanged, so a card's address pointer still names the same address |
+| A contact archived | Nothing is removed. The list notes that someone on the card is archived |
+| An `Address` | Recipients pointing at it have `addressId` set to null and read as having no address |
+| A `CARD_TYPE` term | Refused while any recipient, card or season message uses it (the Settings usage count includes all three). Otherwise recipients and cards set it to null and its messages go |
+| A `CardRecipient` | Its members and its cards in every season (explicit delete, `removeRecipientAction`) |
+| A `User` | Everything above, by cascade |
 
 ---
 
@@ -1250,7 +1369,7 @@ already sent and cannot start it re-sending.
 | Enum | Values |
 | ------------------------- | ------------------------------------------------------------------------------- |
 | `UserRole` | `ADMIN`, `MEMBER` |
-| `TaxonomyKind` | 12 values — see [Taxonomies](#taxonomies) |
+| `TaxonomyKind` | 14 values — see [Taxonomies](#taxonomies) |
 | `DateRecurrence` | `NONE`, `ANNUAL`, `MONTHLY` |
 | `DatePrecision` | `DAY`, `MONTH`, `YEAR`, `MONTH_DAY` |
 | `IdeaStatus` | `OPEN`, `USED`, `ARCHIVED` |
@@ -1283,6 +1402,7 @@ nobody gave.
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | A `User` | Everything they own, by cascade | — |
 | A `Contact` | Methods, addresses, tags, facts, dates, life events, happenings, gifts, debts, dietary needs, flags, ideas, plans, tasks, their links to associates and every associate note heard from them, any associate left in no one else's life, household memberships, relationships (both halves), participations, romantic profile, date entries, holiday card memberships, any card recipient left with no member at all (with its cards in every season — swept by the action in the same transaction, without the lock), and its avatar file | `CustomFieldValue` rows — **swept explicitly** by the action. A card recipient that still has a member, with `addressId` set to null if it was this person's address |
+| A `CardRecipient` | Its members, and its cards in every season | The contacts and the address it pointed at |
 | An `Interaction` | Participants, its `DateEntry`, and — when the lock would withhold it — the associate notes heard in it (swept by the action) | `Fact.sourceInteractionId`, `Idea.usedInInteractionId`, `Plan.usedInInteractionId` and an ordinary conversation's `AssociateNote.sourceInteractionId` set to null |
 | A `TaxonomyTerm` | `Relationship` rows of that type (cascade) — which is why deleting a term still in use is blocked; other references are `SET NULL` | The records themselves |
 | A promoted `Contact` | Nothing | The `Associate` it came from, with `promotedContactId` set to null — editable again, links and notes intact |
@@ -1328,6 +1448,7 @@ the `init-migrate` s6 oneshot).
 | `20260905153056_add_associates` | Adds `Associate` — the people in a contact's life who are not tracked themselves. Purely additive: one new table, no existing column re-expressed and no enum modified, so there is nothing to backfill and nothing that can be lost. `promotedContactId` is the third single-column key into `Contact`, for the `SET NULL` reason above |
 | `20261004120000_share_associates_and_add_notes` | Makes an associate shareable between contacts and gives it notes. Adds `AssociateLink` and `AssociateNote` (and the `AssociateNoteKind` enum), and drops `Associate.contactId`, `howTheyKnow` and `notes`. **Hand-edited**: backfills one link per existing entry carrying its wording, and one `DETAIL` note per non-blank `notes` heard from that same contact, *before* the drop — Prisma's own version drops all three columns and their data. Adds `Associate`'s `(ownerId, id)` key before dropping the index the owner foreign key relied on, which MariaDB otherwise refuses. Merges nothing. Ships a `down.sql`, which returns each entry to its earliest link and folds its notes into one, losing extra links and every note's source |
 | `20261005120000_add_associate_note_source_interaction` | Adds `AssociateNote.sourceInteractionId` → `Interaction` (`SET NULL`), with its index. Purely additive: nothing is backfilled, since no earlier note was recorded against a conversation. Ships a `down.sql` |
+| `20261204120000_add_holiday_cards` | Adds `CardRecipient`, `CardRecipientMember`, `CardSeason`, `CardSeasonMessage` and `Card`, appends `CARD_TYPE` to `TaxonomyKind`, adds `Session.reauthenticatedAt`, and adds the card from line, return address, label size and label font to `UserPreference`. Purely additive: five new tables and six nullable or defaulted columns, so nothing existing is re-expressed and there is nothing to backfill. The enum is appended, not reordered. The default card types are not inserted here: `runStartupTasks` provisions them at the next boot, like every other default term. Ships a `down.sql` |
 
 Writing a migration that changes the meaning of existing data — not just its
 shape — is covered in [CONTRIBUTING.md](../CONTRIBUTING.md#migrations).

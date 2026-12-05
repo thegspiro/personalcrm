@@ -2,7 +2,7 @@
 
 A self-hosted personal relationship manager — for the people in your life, not for sales leads.
 
-Track who you know, log the interactions you have, keep the things worth remembering, never miss an important date, and save both kinds of idea for next time — things to bring up, and things to do. Keep-in-touch cadences tell you who you're overdue to reach out to. An optional dating layer adds a pipeline, a date log with ratings, green and red flags, and compatibility notes.
+Track who you know, log the interactions you have, keep the things worth remembering, never miss an important date, and save both kinds of idea for next time — things to bring up, and things to do. Keep-in-touch cadences tell you who you're overdue to reach out to. An optional dating layer adds a pipeline, a date log with ratings, green and red flags, and compatibility notes. Holiday cards keep a standing list of who gets one, a year at a time: the card type and greeting each person gets, what you wrote to them last year, and mailing labels to print. Card text is encrypted at rest; mailing addresses are not yet.
 
 Mobile-first for reading and quick logging, comfortable on a desktop for bulk entry. **MariaDB is built into the image**, so a deployment is one container and one appdata folder.
 
@@ -78,9 +78,9 @@ DATABASE_URL=mysql://user:password@dbhost:3306/personalcrm
 | `uploads/` | Contact avatars — back it up with the database |
 | `backups/` | Reserved for database dumps — nothing writes here yet, see [backing up](docs/backup.md) |
 | `logs/` | MariaDB error log |
-| `secrets.json` | Generated on first boot — session signing key and database password |
+| `secrets.json` | Generated on first boot — session signing key, database password and the key that encrypts holiday card text |
 
-`secrets.json` is created once and reused, so sessions and the database survive an image upgrade. Back up the whole folder — including `secrets.json`, without which a restored database cannot be opened.
+`secrets.json` is created once and reused, so sessions and the database survive an image upgrade. Back up the whole folder — including `secrets.json`, without which a restored database cannot be opened. Keep a copy of the data encryption key in it apart from your database backups: losing it loses the encrypted card text for good. To choose your own, set `DATA_ENCRYPTION_KEY` to 32 or more characters; see [configuration](docs/configuration.md).
 
 ## Development
 
@@ -119,6 +119,14 @@ Setup, conventions and the rules that are not style preferences are in
 
 Every "type" in the app — interaction types, fact categories, relationship types, dating stages — is a database row you can rename, recolor, reorder, or add to, not a hardcoded list.
 
+
+## Credits
+
+Holiday card labels can print in three bundled open-licensed typefaces, served
+by the app itself with nothing fetched from a font service: Dancing Script,
+EB Garamond and Playfair Display, each under the SIL Open Font License 1.1. The
+license texts and copyright lines are in
+[`public/fonts/cards/`](public/fonts/cards/README.md).
 
 ## Licence
 
