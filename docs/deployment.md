@@ -43,8 +43,8 @@ docker run -d --name personalcrm \
 
 ## Bring your own database
 
-Set `DATABASE_URL` and the bundled MariaDB never starts — `init-mariadb` and
-`init-db-ready` exit immediately and `svc-mariadb` parks itself rather than
+Set `DATABASE_URL` and the bundled MariaDB never starts — `init-mariadb` (once
+`secrets.json` is in place) and `init-db-ready` exit immediately and `svc-mariadb` parks itself rather than
 churning through restarts:
 
 ```
@@ -97,11 +97,16 @@ init-perms → init-preflight → init-mariadb → svc-mariadb → init-db-ready
    [troubleshooting](troubleshooting.md).
 3. `/config/secrets.json` is generated (mode `0600`) with a random database
    password, `authSecret` and `dataEncryptionKey`. An existing file gains
-   whichever of these it lacks and keeps the rest. A `DATA_ENCRYPTION_KEY` in
-   the environment is used in place of the generated one, and one shorter than
-   32 characters stops the boot here.
+   whichever of these it lacks and keeps the rest, through a temporary file
+   renamed over the original so an interrupted write never leaves it empty. An
+   existing file that is not valid JSON **stops the boot here** instead of being
+   regenerated, since new secrets would lock the app out of its own database.
 4. MariaDB initialises its data directory under `/config/db`.
-5. `prisma migrate deploy` applies every pending migration.
+5. The database URL, `AUTH_SECRET` and `DATA_ENCRYPTION_KEY` are resolved — a
+   `DATA_ENCRYPTION_KEY` in the environment is used in place of the generated
+   one — and published to the other services. A key shorter than 32 characters
+   **stops the boot here** (in practice a supplied one; the generated key is
+   longer). Then `prisma migrate deploy` applies every pending migration.
 6. The app and backup scheduler start. The scheduler waits until `BACKUP_TIME`
    (02:00 by default, in `TZ`) before its first run; it never delays app startup.
 7. On its own boot the app re-provisions taxonomy defaults for every account,

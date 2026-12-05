@@ -670,16 +670,16 @@ empty it, so the write is the only place that check can be made. See
 
 | Action | Notes |
 | --- | --- |
-| `createRecipientAction` | People as repeated `contactIds`, in order, 1 to 12. `envelopeName` and `greetingName` (up to 191) are suggested from the people when blank; `notes` up to 2,000; optional `cardTypeId` and `addressId`. Returns the new id |
-| `updateRecipientAction` | By `id`. Present-key rule (below) for every field; `contactIds` replaces the people only when the form carries the key at least once. A present but empty name is refused, not blanked. `isActive` takes someone off the list without deleting their history |
+| `createRecipientAction` | People as repeated `contactIds`, in order, 1 to 12. `envelopeName` and `greetingName` (up to 191) are suggested from the people when blank, falling back to shorter forms for a large card; a name that would still be blank is refused. `notes` up to 2,000; optional `cardTypeId` and `addressId` — with no `addressId`, a card whose people hold exactly one address between them is addressed to it. Returns the new id |
+| `updateRecipientAction` | By `id`. Present-key rule (below) for every field; `contactIds` replaces the people only when the form carries the key at least once. A present but empty name is refused, not blanked. A `cardTypeId` or `addressId` equal to the stored one is unchanged (not re-validated), so the form's re-sent address of someone just taken off the card saves, and the address is then cleared. `isActive` takes someone off the list without deleting their history |
 | `removeRecipientAction` | By `id`. Deletes the recipient and its cards in every year — explicit deletion |
-| `addHouseholdRecipientAction` | By `householdId`. One card for the household, members in its order |
-| `startSeasonAction` | `year`. Gives every active recipient a card for that year. Returns no count: the service's includes recipients the closed lock hides |
+| `addHouseholdRecipientAction` | By `householdId`. One card for the household, members in its order, addressed to the household's one address if it has exactly one |
+| `startSeasonAction` | `year`. Gives every active recipient a card for that year, with the recipient's usual type unless that type has been turned off (then no type). Returns no count: the service's includes recipients the closed lock hides |
 | `saveSeasonMessageAction` | `year`, `cardTypeId`, `body` (up to 2,000). An empty `body` removes the message; an absent one is refused rather than read as empty |
-| `updateCardAction` | By `id`. `cardTypeId`, `personalNote`, `fromLine`, `skipped`, `sent`, `printed`, each only when present. `printed: true` stamps the label printed only when it is not already (never re-stamps), `false` clears it; setting it by hand needs no password re-entry, since it reveals no address |
+| `updateCardAction` | By `id`. `cardTypeId`, `personalNote`, `fromLine`, `skipped`, `sent`, `printed`, each only when present; a `cardTypeId` equal to the stored one is unchanged, even if that type has been turned off since. `printed: true` stamps the label printed only when it is not already (never re-stamps), `false` clears it; setting it by hand needs no password re-entry, since it reveals no address |
 | `saveCardSettingsAction` | `cardFromLine`, the return address (`returnLine1`, `returnLine2`, `returnCity`, `returnRegion`, `returnPostalCode`, `returnCountry`), `cardLabelWidthIn`, `cardLabelHeightIn` (1 to 8.5 inches), `cardLabelFont` (one of `LABEL_FONTS`, otherwise a field error on `cardLabelFont`) |
 | `confirmLabelAccessAction` | `currentPassword`. `confirmPasswordForOwner` (throttled like sign-in), and only on success `markReauthenticated`, which opens a ten-minute window on this session's row. A refusal is returned as that function gave it |
-| `markLabelsPrintedAction` | Repeated `cardIds`, 1 to 500. Refused with "Enter your password again to continue." unless this session re-entered the password within the window. Returns how many cards it marked, which only ever counts visible cards of the caller's own |
+| `markLabelsPrintedAction` | Repeated `cardIds`, 1 to 500. Refused with "Enter your password again to continue." unless this session re-entered the password within the window. Marks only visible, unskipped cards of the caller's own that are not yet printed — a reprint keeps its first date — and returns how many it newly marked |
 
 Each scopes by the session's owner and, where it names a person or a card,
 reads the privacy scope live and passes it to the service
@@ -708,9 +708,21 @@ Settings need the key only when `cardFromLine` or a return-address field is in
 the form, so the label size and font can be set without it. Nothing in a
 settings form is saved unless all of it validates.
 
-`startSeasonAction` and `saveSeasonMessageAction` read no privacy scope: the
-service takes none, because a card nobody can read without unlocking discloses
-nothing and every read of cards goes through the recipient.
+Four card actions read no privacy scope, each because it names no person or
+card the lock could be hiding:
+
+- `startSeasonAction` — the service takes none: a recipient the closed lock
+  hides still gets its card, which discloses nothing because every read of
+  cards goes through the recipient. It returns no count for the same reason.
+- `saveSeasonMessageAction` — a standard message belongs to a card type and a
+  year, not to anyone; nothing about it changes with the lock.
+- `saveCardSettingsAction` — the account's own from line, return address and
+  label setup.
+- `confirmLabelAccessAction` — it checks the account's password and marks this
+  session's row; the label page it opens still filters every card by the lock.
+
+`markLabelsPrintedAction` checks the re-entry window before it reads the
+privacy scope, so a session without a fresh password reads nothing at all.
 
 ### Customization
 
@@ -726,7 +738,10 @@ would null the reference or cascade the row away. `setTermActive(false)` is the
 supported alternative. The guard counts every table that points at a term of
 that kind — for a card type, its recipients, its cards and its season messages;
 for a happening type, its happenings. It is deliberately not filtered by the
-lock. A relationship type keeps its reciprocal paired in both
+lock. A card type is the exception: while the lock is closed its delete is
+refused before anything is counted, with "Unlock to delete a card type."
+whether or not anything uses it, because its filtered tally can read 0 while a
+hidden card uses it. A relationship type keeps its reciprocal paired in both
 directions, and `metadata` is not editable from the UI because family tiers and
 pipeline ordering are read from it by code.
 

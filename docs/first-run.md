@@ -16,8 +16,9 @@ failed. Watching `docker logs -f personalcrm` on a first boot you'll see:
    pass here and stop a service later, on every restart. A typo in `TZ`, an
    unset `APP_URL`, or plain `http` on a real hostname are warnings — they're
    printed and boot continues.
-3. **`init-mariadb`** — generates `secrets.json` if it isn't there, then creates
-   the database on first boot. Skipped entirely when `DATABASE_URL` is set.
+3. **`init-mariadb`** — generates `secrets.json` if it isn't there (a damaged
+   one stops the boot rather than being replaced), then creates the database on
+   first boot. Only the secrets step runs when `DATABASE_URL` is set.
 4. **`init-db-ready`** — waits for the database to accept connections.
 5. **`init-migrate`** — applies any pending migrations. If this fails the app
    does not start, rather than running against a schema it doesn't match.

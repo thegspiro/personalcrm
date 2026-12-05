@@ -47,8 +47,9 @@ packaged as one container with the database built in.
 - **Recording the past is a first-class case.** Backdating an interaction never
   reads as "spoke today"; half-remembered dates stay half-remembered.
 - **Privacy is enforced in the query layer**, not in components, and it is an
-  access gate rather than encryption. The one exception is holiday card text,
-  which is also encrypted at rest under its own key; mailing addresses are not.
+  access gate rather than encryption, other than a few stored secrets and
+  holiday card text, which are also encrypted at rest; mailing addresses are
+  not.
 - **Mobile-first**, with horizontal overflow and input font size covered by a
   permanent end-to-end test rather than by good intentions.
 

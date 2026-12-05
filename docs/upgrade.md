@@ -30,7 +30,7 @@ If you would rather supply your own key, set `DATA_ENCRYPTION_KEY` (32 or more
 characters; `openssl rand -base64 48`) in the container's environment **before**
 the first boot of this version. A value in the environment wins over the one in
 `secrets.json`. A value shorter than 32 characters stops the container at
-startup with a message naming the variable. Decide before you use cards: once
+startup — when it gets to migrations — with a message naming the variable. Decide before you use cards: once
 card data exists, changing the key is not supported, and text written under the
 old one shows as "Can't be read with the current key".
 

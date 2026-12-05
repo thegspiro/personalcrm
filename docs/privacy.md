@@ -320,7 +320,11 @@ One count is deliberately **not** filtered: the guard that refuses to delete a
 taxonomy term still in use. Filtering it would let a locked session delete a
 term that private rows point at, cascading them away — the history-rewrite the
 refusal exists to prevent. Only the *figure* is withheld: a locked session is
-told something still uses the term, without the number.
+told something still uses the term, without the number. A card type goes one
+step further: while locked its delete is refused before anything is counted,
+with "Unlock to delete a card type." whether or not it is used — its filtered
+tally can read 0 while a hidden card uses it, and "still uses" beside that 0
+would say the hidden card exists.
 
 ### Locking or signing out wipes it
 
@@ -423,7 +427,15 @@ year view, from the life-event prompts beside each card, and from the label
 page; the usage tallies on Settings → Types for card types go through the same
 fragment. As with every type, the guard that refuses to delete a card type in
 use is not filtered, so a closed lock cannot delete a type that a hidden card
-points at.
+points at; and while the lock is closed a card type cannot be deleted at all
+("Unlock to delete a card type."), so the refusal cannot say a hidden card
+uses it.
+
+The life-event prompts use the stricter rule of `lifeEventPrivacyWhere`, not
+the card's: an event is withheld while locked if its anchor or **any**
+participant is private, even when everyone on the card is visible. A visible
+person's event that names a private participant would otherwise surface that
+person on the card.
 
 A person may be on more than one card (a family card and a card of their own, say), and
 the app never says "already on your list". A uniqueness rule would turn that
@@ -444,6 +456,13 @@ Changing the password and signing in again both clear it. Nothing about a label
 is read before the window is checked, and marking labels printed in bulk needs it
 too. Setting one card's printed flag by hand does not: it reveals no address.
 
+The card list is not behind that window, so it never shows a street. Each
+mailing-address choice is named by its label, city and region ("Home · Falls
+Church, VA"), or "Address 2" by position; the street's first twelve characters
+are added only when two of one person's choices would otherwise read the same.
+The query returns nothing else of the street, and nothing of the second line or
+postal code, so none of it is in the page's payload either.
+
 Every page under `/cards` is sent `Cache-Control: private, no-store`
 ([`next.config.ts`](../next.config.ts)), and no card page opts into the offline
 cache.
@@ -452,7 +471,8 @@ cache.
 
 **Export** includes the card data under `cards`, decrypted, and the export file
 itself is not encrypted (see [Export, import, and the lock](#export-import-and-the-lock)).
-It stays refused while the lock is closed. There is no import of card data.
+It stays refused while the lock is switched on and not unlocked. There is no
+import of card data.
 
 **Merging two people** moves card memberships to the survivor. If both were on
 one card it keeps a single membership. **Deleting a person** removes them from
@@ -913,7 +933,7 @@ notes, usual card type, mailing address id, active flag), `seasons`,
 `messages` (each year's standard message per card type), `cards` (each year's
 card, its personal note and from line, printed, sent and skipped) and
 `settings` (the account's from line and return address). Those names, notes,
-messages and addresses are encrypted in the database under
+messages, from lines and the return address are encrypted in the database under
 `DATA_ENCRYPTION_KEY`, and the export decrypts them, because ciphertext is no
 use to a restore and cannot be checked by the person holding the file. **The
 file itself is not encrypted**: once downloaded, the card text in it is as

@@ -21,7 +21,7 @@ https://raw.githubusercontent.com/thegspiro/personalcrm/main/unraid/personalcrm.
 | `APP_URL` | — | The address you actually open the app on. See below — this one is worth getting right. |
 | `DISABLE_SIGNUP` | `false` | Set `true` once your accounts exist, so nobody who reaches the page can make one. |
 | `DATABASE_URL` | — | Leave empty to use the bundled MariaDB. |
-| `DATA_ENCRYPTION_KEY` | — | Leave empty and the container generates one into `secrets.json`. To choose your own, use 32 or more random characters (`openssl rand -base64 48`); a shorter value stops the container at startup. Either way, **back it up apart from your database backups** — it encrypts holiday card text, and losing it loses that text. The Unraid template does not list it; add it as a variable if you want to supply one. |
+| `DATA_ENCRYPTION_KEY` | — | Leave empty and the container generates one into `secrets.json`. To choose your own, use 32 or more random characters (`openssl rand -base64 48`); a shorter value stops the container at startup. Either way, **back it up apart from your database backups** — it encrypts holiday card text, and losing it loses that text. The Unraid template lists it under the advanced settings, empty and masked. |
 
 ## Plain Docker
 
