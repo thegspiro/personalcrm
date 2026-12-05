@@ -560,6 +560,27 @@ describe.skipIf(!hasTestDatabase)("card seasons and the year view", () => {
     expect(readField(after.personalNote, { ownerId, field: "card.personalNote" })).toEqual({ value: "x" });
   });
 
+  it("stamps labelPrintedAt once when printed by hand, clears it when unprinted, and leaves it when absent", async () => {
+    const id = await recipient([(await person("Tom")).id]);
+    await start();
+    const card = await cardFor(id);
+
+    expect((await updateCard(ownerId, UNLOCKED, card.id, { printed: true }, NOW)).ok).toBe(true);
+    expect((await cardFor(id)).labelPrintedAt).toEqual(NOW);
+
+    // Already printed: re-submitting never re-stamps.
+    const later = new Date("2026-12-20T12:00:00Z");
+    expect((await updateCard(ownerId, UNLOCKED, card.id, { printed: true }, later)).ok).toBe(true);
+    expect((await cardFor(id)).labelPrintedAt).toEqual(NOW);
+
+    // Absent leaves it.
+    expect((await updateCard(ownerId, UNLOCKED, card.id, { personalNote: "x" }, later)).ok).toBe(true);
+    expect((await cardFor(id)).labelPrintedAt).toEqual(NOW);
+
+    expect((await updateCard(ownerId, UNLOCKED, card.id, { printed: false }, later)).ok).toBe(true);
+    expect((await cardFor(id)).labelPrintedAt).toBeNull();
+  });
+
   it("encrypts the note and from line, clears them on null or blank, and leaves unpatched fields byte-identical", async () => {
     const id = await recipient([(await person("Tom")).id]);
     await start();

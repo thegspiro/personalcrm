@@ -671,7 +671,7 @@ empty it, so the write is the only place that check can be made. See
 | `addHouseholdRecipientAction` | By `householdId`. One card for the household, members in its order |
 | `startSeasonAction` | `year`. Gives every active recipient a card for that year. Returns no count: the service's includes recipients the closed lock hides |
 | `saveSeasonMessageAction` | `year`, `cardTypeId`, `body` (up to 2,000). An empty `body` removes the message; an absent one is refused rather than read as empty |
-| `updateCardAction` | By `id`. `cardTypeId`, `personalNote`, `fromLine`, `skipped`, `sent`, each only when present |
+| `updateCardAction` | By `id`. `cardTypeId`, `personalNote`, `fromLine`, `skipped`, `sent`, `printed`, each only when present. `printed: true` stamps the label printed only when it is not already (never re-stamps), `false` clears it; setting it by hand needs no password re-entry, since it reveals no address |
 | `saveCardSettingsAction` | `cardFromLine`, the return address (`returnLine1`, `returnLine2`, `returnCity`, `returnRegion`, `returnPostalCode`, `returnCountry`), `cardLabelWidthIn`, `cardLabelHeightIn` (1 to 8.5 inches), `cardLabelFont` (one of `LABEL_FONTS`, otherwise a field error on `cardLabelFont`) |
 | `confirmLabelAccessAction` | `currentPassword`. `confirmPasswordForOwner` (throttled like sign-in), and only on success `markReauthenticated`, which opens a ten-minute window on this session's row. A refusal is returned as that function gave it |
 | `markLabelsPrintedAction` | Repeated `cardIds`, 1 to 500. Refused with "Enter your password again to continue." unless this session re-entered the password within the window. Returns how many cards it marked, which only ever counts visible cards of the caller's own |

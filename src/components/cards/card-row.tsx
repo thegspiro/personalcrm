@@ -20,8 +20,8 @@ import { UNREADABLE } from "./cards-header";
  *
  * Every form here sends only the keys it means to change. An unreadable note
  * is shown as such with no input carrying its name, so saving anything else
- * on the card leaves the stored note exactly as it was. Sent and skipped are
- * explicit buttons submitting "true" or "false": an unticked checkbox sends
+ * on the card leaves the stored note exactly as it was. Sent, printed and
+ * skipped are explicit buttons submitting "true" or "false": an unticked checkbox sends
  * nothing at all, which the action reads as "leave it".
  */
 
@@ -152,6 +152,15 @@ export function CardRow({
               <input type="hidden" name="sent" value={card.sent ? "false" : "true"} />
               <SubmitButton size="sm" variant={card.sent ? "ghost" : "subtle"}>
                 {card.sent ? "Undo sent" : "Mark sent"}
+              </SubmitButton>
+            </form>
+          ) : null}
+          {!card.skipped ? (
+            <form action={submit(card.printed ? "Marked not printed" : "Marked printed")}>
+              <input type="hidden" name="id" value={card.id} />
+              <input type="hidden" name="printed" value={card.printed ? "false" : "true"} />
+              <SubmitButton size="sm" variant="ghost">
+                {card.printed ? "Undo printed" : "Mark label printed"}
               </SubmitButton>
             </form>
           ) : null}

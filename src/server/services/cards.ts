@@ -537,6 +537,10 @@ export async function saveSeasonMessage(
  * sent does nothing — a form re-submitting it beside a note edit must not
  * re-stamp the date or relabel the card after a rename — while the rest of the
  * patch is still saved.
+ *
+ * `printed` is the hand-set twin of `markLabelsPrinted`: `true` stamps
+ * `labelPrintedAt` with `now` only when it is unset (never re-stamps), `false`
+ * clears it. It needs no password re-entry: marking reveals no address.
  */
 export async function updateCard(
   ownerId: string,
@@ -548,6 +552,7 @@ export async function updateCard(
     fromLine?: string | null;
     skipped?: boolean;
     sent?: boolean;
+    printed?: boolean;
   },
   now: Date,
 ): Promise<CardResult<void>> {
@@ -556,7 +561,7 @@ export async function updateCard(
   return transact(async (tx): Promise<CardResult<void>> => {
     const current = await tx.card.findFirst({
       where: { id: cardId, ownerId, recipient: cardRecipientPrivacyWhere(scope) },
-      select: { id: true, cardTypeId: true, sentAt: true },
+      select: { id: true, cardTypeId: true, sentAt: true, labelPrintedAt: true },
     });
     if (!current) return NOT_FOUND;
 
@@ -598,6 +603,11 @@ export async function updateCard(
       data.fromLine = from === null ? null : seal(ownerId, "card.fromLine", from);
     }
     if (patch.skipped !== undefined) data.skipped = patch.skipped;
+    if (patch.printed === true && current.labelPrintedAt === null) {
+      data.labelPrintedAt = now;
+    } else if (patch.printed === false) {
+      data.labelPrintedAt = null;
+    }
 
     // Every check has passed; only now does anything change.
     await tx.card.update({ where: { id: cardId }, data });

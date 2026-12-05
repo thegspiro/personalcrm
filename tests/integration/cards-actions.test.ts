@@ -706,6 +706,24 @@ describe.skipIf(!hasTestDatabase)("card actions", () => {
     expect(after.sentAt).toBeNull();
   });
 
+  it("reads printed only when present, needing no password re-entry", async () => {
+    const tom = await person("Tom");
+    const id = await recipient({ contactIds: tom.id });
+    await startYear();
+    const card = await cardFor(id);
+
+    expect((await updateCardAction(form({ id: card.id, printed: "true" }))).ok).toBe(true);
+    const stamped = (await cardFor(id)).labelPrintedAt;
+    expect(stamped).toBeInstanceOf(Date);
+
+    // Absent is not false.
+    await updateCardAction(form({ id: card.id, personalNote: "Hi" }));
+    expect((await cardFor(id)).labelPrintedAt).toEqual(stamped);
+
+    await updateCardAction(form({ id: card.id, printed: "false" }));
+    expect((await cardFor(id)).labelPrintedAt).toBeNull();
+  });
+
   // ------------------------------------------------------ the lock
 
   it("re-checks the lock: a recipient hidden behind it reads as not found", async () => {

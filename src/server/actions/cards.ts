@@ -180,6 +180,7 @@ const updateCardSchema = z.object({
   fromLine: fromLine.optional(),
   skipped: z.boolean().optional(),
   sent: z.boolean().optional(),
+  printed: z.boolean().optional(),
 });
 
 const markSchema = z.object({
@@ -353,8 +354,9 @@ export async function saveSeasonMessageAction(form: FormData): Promise<ActionRes
 
 /**
  * Edit one year's card. As with recipients, only keys the form carries are
- * sent; `skipped` and `sent` are read only when present, so an absent box is
- * not taken as "no".
+ * sent; `skipped`, `sent` and `printed` are read only when present, so an
+ * absent box is not taken as "no". Setting `printed` by hand needs no password
+ * re-entry: it reveals no address.
  */
 export async function updateCardAction(form: FormData): Promise<ActionResult> {
   const { ownerId } = await owner();
@@ -368,6 +370,7 @@ export async function updateCardAction(form: FormData): Promise<ActionResult> {
     fromLine: edited(form, "fromLine"),
     skipped: flag(form, "skipped"),
     sent: flag(form, "sent"),
+    printed: flag(form, "printed"),
   });
   if (!parsed.success) return invalid(parsed.error);
 
