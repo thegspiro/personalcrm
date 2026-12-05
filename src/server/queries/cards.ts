@@ -5,8 +5,16 @@ import {
   lifeEventPrivacyWhere,
   type PrivacyScope,
 } from "@/server/privacy/where";
+import { dataKeyAvailable } from "@/server/crypto/data-encryption";
 import { readField, type Readable } from "@/server/services/cards";
-import { isMailable, lifeEventWindowStart, type LabelAddress } from "@/lib/cards";
+import {
+  isMailable,
+  labelLines,
+  lifeEventWindowStart,
+  resolveLabelFont,
+  type LabelAddress,
+  type LabelFont,
+} from "@/lib/cards";
 import { calendarDateInTz, plainDateToDb } from "@/lib/dates";
 import { displayName } from "@/lib/utils";
 
@@ -393,4 +401,128 @@ export async function listRecipients(ownerId: string, scope: PrivacyScope): Prom
     }))
     .sort(byEnvelopeName)
     .map(({ createdAt: _createdAt, ...row }): RecipientRow => row);
+}
+
+// ---------------------------------------------------------------- labels
+
+export interface LabelSheet {
+  labels: { cardId: string; lines: string[] }[];
+  skipped: { cardId: string; envelopeName: Readable }[];
+  widthIn: number;
+  heightIn: number;
+  font: LabelFont;
+}
+
+/** The column defaults, for an account that has never saved a preference row. */
+const DEFAULT_LABEL_WIDTH_IN = 3;
+const DEFAULT_LABEL_HEIGHT_IN = 2;
+
+/**
+ * The country of the account's return address, so a label to the same
+ * country leaves it off. Null when there is no return address or it cannot be
+ * read: every label then prints its country, which is never wrong on mail.
+ */
+function homeCountryFrom(stored: string | null, ownerId: string): string | null {
+  const read = readField(stored, { ownerId, field: "userPreference.cardReturnAddress" });
+  if (!read || !("value" in read)) return null;
+  try {
+    const parsed: unknown = JSON.parse(read.value);
+    if (parsed && typeof parsed === "object" && "country" in parsed) {
+      const country = (parsed as { country: unknown }).country;
+      return typeof country === "string" ? country : null;
+    }
+  } catch {
+    // A value that decrypts but is not the JSON shape reads as no address.
+  }
+  return null;
+}
+
+/**
+ * One sheet of mailing labels for a year, in the year view's order.
+ *
+ * `"unprinted"` is every card of the year not skipped and not yet printed.
+ * `{ cardIds }` is those ids among the caller's visible, non-skipped cards of
+ * that year — already-printed ones included, so a label can be reprinted. An
+ * id that is another account's, hidden by the lock, of another year or does
+ * not exist is silently absent, so the sheet cannot be used to probe ids.
+ *
+ * A card whose recipient is not mailable, or whose envelope name cannot be
+ * read, is listed in `skipped` instead of printing a broken label. A skipped
+ * card (`Card.skipped`) is in neither list. Without the encryption key both
+ * lists are empty — the page shows the operator message — and this never
+ * throws for it. The size and font are filled in whatever else is empty.
+ */
+export async function getLabelSheet(
+  ownerId: string,
+  scope: PrivacyScope,
+  year: number,
+  selection: "unprinted" | { cardIds: string[] },
+): Promise<LabelSheet> {
+  const pref = await prisma.userPreference.findUnique({
+    where: { userId: ownerId },
+    select: {
+      cardLabelWidthIn: true,
+      cardLabelHeightIn: true,
+      cardLabelFont: true,
+      cardReturnAddress: true,
+    },
+  });
+  const sheet: LabelSheet = {
+    labels: [],
+    skipped: [],
+    widthIn: pref ? Number(pref.cardLabelWidthIn) : DEFAULT_LABEL_WIDTH_IN,
+    heightIn: pref ? Number(pref.cardLabelHeightIn) : DEFAULT_LABEL_HEIGHT_IN,
+    font: resolveLabelFont(pref?.cardLabelFont),
+  };
+  if (!dataKeyAvailable()) return sheet;
+
+  const season = await prisma.cardSeason.findUnique({
+    where: { ownerId_year: { ownerId, year } },
+    select: { id: true },
+  });
+  if (!season) return sheet;
+
+  const rows = await prisma.card.findMany({
+    where: {
+      ownerId,
+      seasonId: season.id,
+      skipped: false,
+      recipient: cardRecipientPrivacyWhere(scope),
+      // An empty `in` matches nothing, so an empty selection is an empty sheet.
+      ...(selection === "unprinted" ? { labelPrintedAt: null } : { id: { in: [...new Set(selection.cardIds)] } }),
+    },
+    select: {
+      id: true,
+      recipient: {
+        select: {
+          envelopeName: true,
+          addressId: true,
+          createdAt: true,
+          address: { select: ADDRESS_SELECT },
+          members: { select: { contactId: true } },
+        },
+      },
+    },
+  });
+
+  const homeCountry = homeCountryFrom(pref?.cardReturnAddress ?? null, ownerId);
+
+  const sorted = rows
+    .map((row) => ({
+      id: row.id,
+      createdAt: row.recipient.createdAt,
+      envelopeName: readRequired(row.recipient.envelopeName, ownerId, "cardRecipient.envelopeName"),
+      recipient: row.recipient,
+    }))
+    .sort(byEnvelopeName);
+
+  for (const card of sorted) {
+    const address = card.recipient.address;
+    if ("value" in card.envelopeName && address && mailableFor(card.recipient)) {
+      sheet.labels.push({ cardId: card.id, lines: labelLines(card.envelopeName.value, address, homeCountry) });
+    } else {
+      sheet.skipped.push({ cardId: card.id, envelopeName: card.envelopeName });
+    }
+  }
+  return sheet;
 }

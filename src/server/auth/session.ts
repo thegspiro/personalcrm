@@ -78,8 +78,8 @@ export async function revokeAllOtherSessions(userId: string): Promise<number> {
 }
 
 /**
- * Password changes re-key this login, close its privacy unlock, and end every
- * other login.
+ * Password changes re-key this login, close its privacy unlock and its
+ * password re-entry window, and end every other login.
  *
  * Re-keying is what makes the rest of it worth anything. Deleting the other
  * rows ends the sessions holding a *different* token — but a stolen cookie is
@@ -119,7 +119,12 @@ export async function secureSessionsAfterPasswordChange(
     });
     return client.session.updateMany({
       where: { userId, tokenHash },
-      data: { tokenHash: hashSessionToken(token), privacyUnlockedAt: null, expiresAt },
+      data: {
+        tokenHash: hashSessionToken(token),
+        privacyUnlockedAt: null,
+        reauthenticatedAt: null,
+        expiresAt,
+      },
     });
   };
   const { count } = tx ? await run(tx) : await prisma.$transaction(run);
@@ -154,6 +159,9 @@ export async function createSession(
       userId,
       tokenHash: hashSessionToken(token),
       expiresAt,
+      // A new login has not re-entered its password for the label page. The
+      // column defaults to null; stated so it is not read as an oversight.
+      reauthenticatedAt: null,
       userAgent: meta?.userAgent?.slice(0, 255) ?? null,
       ip: meta?.ip?.slice(0, 64) ?? null,
     },

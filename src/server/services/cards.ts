@@ -555,3 +555,36 @@ export async function updateCard(
     return { ok: true, data: undefined };
   });
 }
+
+// ---------------------------------------------------------------- labels
+
+/** Most cards one request may mark printed; well beyond any one print run. */
+export const MAX_LABELS_PER_MARK = 500;
+
+/**
+ * Record that these cards' labels were printed. Only the caller's own cards
+ * the lock lets them see are marked; an id that is another account's, hidden
+ * or nonexistent is silently not counted and never refused, so neither the
+ * answer nor the count can be used to probe ids. `marked` is the number of
+ * cards actually stamped with `now`, a reprint included.
+ *
+ * It touches no encrypted column, so it does not need the key. It does not
+ * check the password re-entry window either: the action calling it does.
+ */
+export async function markLabelsPrinted(
+  ownerId: string,
+  scope: PrivacyScope,
+  cardIds: string[],
+  now: Date,
+): Promise<CardResult<{ marked: number }>> {
+  const ids = [...new Set(cardIds)];
+  if (ids.length === 0 || ids.length > MAX_LABELS_PER_MARK) return INVALID;
+
+  return transact(async (tx): Promise<CardResult<{ marked: number }>> => {
+    const result = await tx.card.updateMany({
+      where: { id: { in: ids }, ownerId, recipient: cardRecipientPrivacyWhere(scope) },
+      data: { labelPrintedAt: now },
+    });
+    return { ok: true, data: { marked: result.count } };
+  });
+}
