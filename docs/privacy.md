@@ -912,8 +912,8 @@ record would publish everything they carried, and the safe direction is the
 only one.
 
 The merge itself is in `src/server/services/contact-merge.ts`, which moves every
-one of the twenty-three tables carrying a contact key plus `CustomFieldValue`,
-whose `entityId` is deliberately not a foreign key. Seven of those carry a
+one of the twenty-four tables carrying a contact key plus `CustomFieldValue`,
+whose `entityId` is deliberately not a foreign key. Eight of those carry a
 unique constraint a straight repoint would violate, and two can become
 self-referential. A test enumerates the schema and fails when a table is added
 that the merge does not name — the alternative being that a new relation goes
