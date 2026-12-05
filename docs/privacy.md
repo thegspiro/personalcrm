@@ -74,6 +74,7 @@ where-fragments applied to the queries themselves:
 | `viaContactPrivacyWhere`         | Anything reached through a contact                                                              |
 | `viaOptionalContactPrivacyWhere` | Anything whose contact is optional — a task or idea can stand on its own                        |
 | `householdPrivacyWhere`          | Household lists — a household with a private member can name them in its own title or notes     |
+| `cardRecipientPrivacyWhere`      | Holiday card recipients, and cards through `recipient` — a card with a private person on it names them in its envelope line |
 
 `viaOptionalContactPrivacyWhere` cannot be `viaContactPrivacyWhere` dropped into
 an `OR` beside `{ contactId: null }`: that fragment is `{}` when unlocked, and an
