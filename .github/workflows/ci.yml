@@ -282,6 +282,16 @@ jobs:
           docker logs personalcrm-ci >&2
           exit 1
 
+      - name: Generate a data encryption key on first boot
+        # The value is never printed, only measured.
+        run: |
+          secrets="${RUNNER_TEMP}/config/secrets.json"
+          key="$(sudo jq -r '.dataEncryptionKey // ""' "${secrets}")"
+          if [[ "${#key}" -lt 32 ]]; then
+            echo "dataEncryptionKey is missing or shorter than 32 characters (${#key})" >&2
+            exit 1
+          fi
+
       - name: Restart with the data still there
         # secrets.json and /config/db are reused rather than regenerated, which
         # is the whole reason an upgrade is just `docker pull`.
@@ -299,6 +309,92 @@ jobs:
 
       - name: Backup and restore representative data
         run: .github/scripts/backup-restore-smoke.sh personalcrm-ci
+
+      - name: Add the key to an install that predates it, keeping every other secret
+        # The first boot after upgrading to holiday cards rewrites secrets.json
+        # on every existing install. dbPassword and authSecret must come
+        # through it byte for byte, or the app loses its database and sessions.
+        run: |
+          secrets="${RUNNER_TEMP}/config/secrets.json"
+          docker stop personalcrm-ci
+          db_before="$(sudo jq -r .dbPassword "${secrets}" | sha256sum)"
+          auth_before="$(sudo jq -r .authSecret "${secrets}" | sha256sum)"
+          sudo jq 'del(.dataEncryptionKey)' "${secrets}" | sudo tee "${secrets}.edit" > /dev/null
+          sudo mv "${secrets}.edit" "${secrets}"
+          sudo chown 1001:1001 "${secrets}"
+          sudo chmod 600 "${secrets}"
+          test "$(sudo jq 'has("dataEncryptionKey")' "${secrets}")" = "false"
+
+          docker start personalcrm-ci
+          if ! .github/scripts/wait-healthy.sh personalcrm-ci; then
+            docker logs personalcrm-ci >&2
+            exit 1
+          fi
+
+          key="$(sudo jq -r '.dataEncryptionKey // ""' "${secrets}")"
+          test "${#key}" -ge 32
+          test "$(sudo jq -r .dbPassword "${secrets}" | sha256sum)" = "${db_before}"
+          test "$(sudo jq -r .authSecret "${secrets}" | sha256sum)" = "${auth_before}"
+          test "$(sudo stat -c '%u:%g %a' "${secrets}")" = "1001:1001 600"
+          sudo test ! -e "${secrets}.tmp"
+
+      - name: An operator-supplied key wins
+        run: |
+          docker rm -f personalcrm-ci
+          supplied="$(openssl rand -hex 20)"
+          test "${#supplied}" -eq 40
+          docker run -d --name personalcrm-ci \
+            -e PUID=1001 -e PGID=1001 \
+            -e TZ=America/New_York \
+            -e APP_URL=http://127.0.0.1:3000 \
+            -e DATA_ENCRYPTION_KEY="${supplied}" \
+            -v "${RUNNER_TEMP}/config:/config" \
+            -p 3000:3000 \
+            personalcrm:ci
+          if ! .github/scripts/wait-healthy.sh personalcrm-ci; then
+            docker logs personalcrm-ci >&2
+            exit 1
+          fi
+          test "$(docker exec personalcrm-ci cat /run/s6/container_environment/DATA_ENCRYPTION_KEY)" = "${supplied}"
+
+      - name: A short supplied key stops the boot
+        run: |
+          docker rm -f personalcrm-ci
+          docker run -d --name personalcrm-ci \
+            -e PUID=1001 -e PGID=1001 \
+            -e TZ=America/New_York \
+            -e APP_URL=http://127.0.0.1:3000 \
+            -e DATA_ENCRYPTION_KEY=0123456789 \
+            -v "${RUNNER_TEMP}/config:/config" \
+            -p 3000:3000 \
+            personalcrm:ci
+          if .github/scripts/wait-healthy.sh personalcrm-ci 30; then
+            echo "the container became healthy with a 10-character key" >&2
+            exit 1
+          fi
+          docker logs personalcrm-ci 2>&1 | grep -F "DATA_ENCRYPTION_KEY is shorter than the 32-character minimum"
+
+      - name: A secrets file that is not JSON stops the boot and is left as it was
+        # Regenerating it would lose the database password and the key; the
+        # boot must refuse instead, and touch nothing.
+        run: |
+          docker rm -f personalcrm-ci
+          secrets="${RUNNER_TEMP}/config/secrets.json"
+          printf '{"authSecret": "cut off mid-wri' | sudo tee "${secrets}" > /dev/null
+          before="$(sudo sha256sum "${secrets}")"
+          docker run -d --name personalcrm-ci \
+            -e PUID=1001 -e PGID=1001 \
+            -e TZ=America/New_York \
+            -e APP_URL=http://127.0.0.1:3000 \
+            -v "${RUNNER_TEMP}/config:/config" \
+            -p 3000:3000 \
+            personalcrm:ci
+          if .github/scripts/wait-healthy.sh personalcrm-ci 30; then
+            echo "the container became healthy on an invalid secrets.json" >&2
+            exit 1
+          fi
+          docker logs personalcrm-ci 2>&1 | grep -F "secrets.json is not valid JSON"
+          test "$(sudo sha256sum "${secrets}")" = "${before}"
 
       - name: Container logs
         if: always()
