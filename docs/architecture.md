@@ -191,10 +191,10 @@ init-perms → init-preflight → init-mariadb → svc-mariadb → init-db-ready
 | --- | --- |
 | `init-perms` | Creates the `abc` user from `PUID`/`PGID`, makes `/config` writable, creates `db/ uploads/ backups/ logs/ cache/`. Only chowns recursively when the top-level owner is actually wrong. First, because preflight's writability check needs the directory to exist and be owned correctly |
 | `init-preflight` | Validates what the operator supplied — `APP_URL`, a writable `/config` — before any service starts. Ordered ahead of the database deliberately: a wrong value is far easier to read here than as a failure three services later. It validates each setting as its consumer will see it: `configured` means the raw value is non-empty, which is what the shell's `:-` default and `-n` test, rather than what a trim would say |
-| `init-mariadb` | Generates `/config/secrets.json` (0600) on first boot with a random DB password and `authSecret`, initialises the data directory, publishes `DATABASE_URL` and `AUTH_SECRET` into the supervision tree. Skipped entirely when `DATABASE_URL` is set |
+| `init-mariadb` | Generates `/config/secrets.json` (0600) on first boot with a random DB password, `authSecret` and `dataEncryptionKey`; an existing file gains whichever it lacks and keeps the rest. The file is written to a temporary file, fsynced, and renamed over the original, so an interrupted write leaves the old one whole; an existing file that is not valid JSON stops the boot rather than being regenerated. Then initialises the data directory — the one part skipped when `DATABASE_URL` is set |
 | `svc-mariadb` | The bundled server (longrun) |
 | `init-db-ready` | Waits for the socket |
-| `init-migrate` | `prisma migrate deploy` |
+| `init-migrate` | Resolves `DATABASE_URL`, `AUTH_SECRET` and `DATA_ENCRYPTION_KEY` (a value in the environment wins over `secrets.json`) and publishes them into the supervision tree; a `DATA_ENCRYPTION_KEY` shorter than 32 characters stops the boot here — in practice a supplied one, since the generated key is longer. Then `prisma migrate deploy` |
 | `svc-app` | `node server.js` (Next standalone) |
 | `svc-backup` | Daily consistent `mariadb-dump`, starting only after migrations; atomic publication, overlap lock, disk guard, and retention |
 

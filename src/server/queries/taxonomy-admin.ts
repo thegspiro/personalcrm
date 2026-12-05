@@ -4,6 +4,7 @@ import { prisma } from "@/server/db/client";
 import { listTermsByKind, type Term } from "@/server/taxonomy/queries";
 import { TAXONOMY_KIND_ORDER } from "@/server/taxonomy/defaults";
 import {
+  cardRecipientPrivacyWhere,
   contactPrivacyWhere,
   factPrivacyWhere,
   interactionPrivacyWhere,
@@ -58,6 +59,10 @@ export async function listTaxonomyAdmin(ownerId: string): Promise<TaxonomyGroup[
     gifts,
     lifeEvents,
     plans,
+    happenings,
+    cardRecipients,
+    cards,
+    cardMessages,
   ] = await Promise.all([
     prisma.contact.groupBy({
       by: ["categoryId"],
@@ -130,6 +135,31 @@ export async function listTaxonomyAdmin(ownerId: string): Promise<TaxonomyGroup[
       where: { ownerId, ...viaOptionalContactPrivacyWhere(scope) },
       _count: { _all: true },
     }),
+    prisma.happening.groupBy({
+      by: ["typeId"],
+      // A happening always has a contact, and the contact is its only marker.
+      where: { ownerId, ...viaContactPrivacyWhere(scope) },
+      _count: { _all: true },
+    }),
+    prisma.cardRecipient.groupBy({
+      by: ["cardTypeId"],
+      // Withheld whole when any member is private, as the card list is.
+      where: { ownerId, ...cardRecipientPrivacyWhere(scope) },
+      _count: { _all: true },
+    }),
+    // The delete guard counts all three card relations, so the tally does too:
+    // a type held only by a past year's card or message must not read as unused.
+    prisma.card.groupBy({
+      by: ["cardTypeId"],
+      where: { ownerId, recipient: cardRecipientPrivacyWhere(scope) },
+      _count: { _all: true },
+    }),
+    // A season message names no one, so there is nothing to filter.
+    prisma.cardSeasonMessage.groupBy({
+      by: ["cardTypeId"],
+      where: { ownerId },
+      _count: { _all: true },
+    }),
   ]);
 
   const counts = new Map<string, number>();
@@ -158,6 +188,10 @@ export async function listTaxonomyAdmin(ownerId: string): Promise<TaxonomyGroup[
   tally(gifts, "occasionId");
   tally(lifeEvents, "typeId");
   tally(plans, "categoryId");
+  tally(happenings, "typeId");
+  tally(cardRecipients, "cardTypeId");
+  tally(cards, "cardTypeId");
+  tally(cardMessages, "cardTypeId");
 
   const labels = new Map<string, string>();
   for (const kind of TAXONOMY_KIND_ORDER) {

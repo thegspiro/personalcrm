@@ -21,6 +21,7 @@ https://raw.githubusercontent.com/thegspiro/personalcrm/main/unraid/personalcrm.
 | `APP_URL` | — | The address you actually open the app on. See below — this one is worth getting right. |
 | `DISABLE_SIGNUP` | `false` | Set `true` once your accounts exist, so nobody who reaches the page can make one. |
 | `DATABASE_URL` | — | Leave empty to use the bundled MariaDB. |
+| `DATA_ENCRYPTION_KEY` | — | Leave empty and the container generates one into `secrets.json`. To choose your own, use 32 or more random characters (`openssl rand -base64 48`); a shorter value stops the container at startup. Either way, **back it up apart from your database backups** — it encrypts holiday card text, and losing it loses that text. The Unraid template lists it under the advanced settings, empty and masked. |
 
 ## Plain Docker
 
@@ -72,10 +73,10 @@ migrations run at every container start.
 | `backups/` | Daily compressed database dumps (02:00 in `TZ`, 30-day retention by default); plaintext, so encrypt the destination |
 | `logs/` | MariaDB error log |
 | `cache/` | Next.js cache — safe to delete |
-| `secrets.json` | Generated on first boot: session signing key and database password |
+| `secrets.json` | Generated on first boot: session signing key, database password and the data encryption key for holiday card text |
 
 `secrets.json` is created once and reused, which is what lets sessions and the
-database survive an image upgrade. Back up the whole folder — automatic database dumps do not include uploads or secrets. See [backup.md](backup.md) for scheduling, retention, encryption limitations, and restore steps.
+database survive an image upgrade. Back up the whole folder — automatic database dumps do not include uploads or secrets, and the data encryption key in `secrets.json` should be kept apart from the dumps. See [backup.md](backup.md) for scheduling, retention, encryption limitations, and restore steps.
 
 ## Next
 

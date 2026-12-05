@@ -8,9 +8,34 @@ replaces a copy of the entire volume.
 | --- | --- |
 | `db/` | The database. Everything you've recorded. |
 | `uploads/` | Contact avatars. The database stores only their generated paths, so the directory and database must be backed up and restored together. |
-| `secrets.json` | The session signing key **and the database password**. Without it, a restored `db/` cannot be opened. |
+| `secrets.json` | The session signing key, **the database password** and the **data encryption key**. Without the first two, a restored `db/` cannot be opened; without the third, the holiday card text in it cannot be read. See [the data encryption key](#the-data-encryption-key). |
 | `backups/` | The automatic SQL dumps described below. They hold the database only — not `uploads/`, and not `secrets.json`. |
 | `logs/`, `cache/` | Not worth keeping. |
+
+## The data encryption key
+
+Holiday card text is encrypted in the database under `DATA_ENCRYPTION_KEY`
+(names, notes, messages, from lines and the return address; mailing addresses
+are not encrypted). The key is either the environment variable you set or the
+`dataEncryptionKey` the container generated into `secrets.json`.
+
+**Losing the key loses that text permanently.** There is no recovery, and a
+restored database without it shows the card text as "Can't be read with the
+current key".
+
+**Back the key up apart from your database backups.** That is the point of
+encrypting at all: a dump or a copy of `db/` that sits next to the key it needs
+is no better protected than plain text. The automatic dumps in `backups/` do not
+contain `secrets.json`, so a dump alone restores everything *except* the key;
+keep a copy of `secrets.json` (or of the value you supplied) in a password
+manager or another place a thief of the backup would not also reach. A backup of
+the whole `/config` volume does carry the key beside the database, so encrypt
+that destination.
+
+Restoring a dump onto a new installation: put the same key back first (supply it
+as `DATA_ENCRYPTION_KEY`, or restore `secrets.json`). A new installation left to
+generate its own key cannot read card text written under the old one, and
+changing the key after card data exists is not supported.
 
 ## Automatic database dumps
 
@@ -80,8 +105,10 @@ than a backup that quietly connects without the identity.
 
 > **Backups are not encrypted.** SQL dumps can contain every private note and
 > stored application secret. Files are mode `0600`, but anyone with host/root
-> access can read them. Encrypt the host backup or destination and restrict
-> `/config`; copying only `backups/` also omits uploads and `secrets.json`.
+> access can read them. Holiday card text inside a dump is encrypted, but
+> everything else, mailing addresses included, is plain text. Encrypt the host
+> backup or destination and restrict `/config`; copying only `backups/` also omits
+> uploads and `secrets.json`.
 
 ## Restore a SQL dump
 
@@ -110,6 +137,10 @@ available:
    administrator-approved clean-database procedure and client option file;
    never put its password on the command line.
 4. Restore the matching `uploads/` and `secrets.json` from the volume backup.
+   `secrets.json` carries the data encryption key. Without that key (or the same
+   value supplied as `DATA_ENCRYPTION_KEY`) holiday card text restores but cannot
+   be read. A `secrets.json` backed up before the key existed has none, so the
+   container generates a new one, which cannot read card text written since.
 5. Restart the container. Startup migrations safely advance an older restored
    schema.
 6. Sign in and verify representative contacts, private records, interactions,

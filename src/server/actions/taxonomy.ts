@@ -150,6 +150,11 @@ export async function setTermActive(id: string, isActive: boolean): Promise<Acti
  * so a locked session is refused without one: the tally on the same screen is
  * already filtered, and a number that grew on unlock would say how many rows
  * the lock is holding.
+ *
+ * A card type is refused outright while locked, before anything is counted.
+ * Its filtered tally can read 0 while a hidden card still uses it, and "still
+ * uses this" beside that 0 would say a hidden card exists. The other kinds
+ * keep the behaviour above (docs/privacy.md).
  */
 export async function deleteTerm(id: string): Promise<ActionResult> {
   const { ownerId } = await owner();
@@ -159,9 +164,13 @@ export async function deleteTerm(id: string): Promise<ActionResult> {
   });
   if (!existing) return fail("Not found.");
 
+  const scope = await privacyScope();
+  if (existing.kind === "CARD_TYPE" && scope.enabled && !scope.unlocked) {
+    return fail("Unlock to delete a card type.");
+  }
+
   const inUse = await termUsageCount(id, existing.kind);
   if (inUse > 0) {
-    const scope = await privacyScope();
     const subject =
       scope.enabled && !scope.unlocked
         ? "Something still uses"
@@ -315,6 +324,16 @@ async function termUsageCount(id: string, kind: TaxonomyKind): Promise<number> {
       return prisma.gift.count({ where: { occasionId: id } });
     case "LIFE_EVENT_TYPE":
       return prisma.lifeEvent.count({ where: { typeId: id } });
+    case "HAPPENING_TYPE":
+      return prisma.happening.count({ where: { typeId: id } });
+    case "CARD_TYPE":
+      // A season's message for this type cascades with it, so it counts as a
+      // use: deleting the term would otherwise take a year's message with it.
+      return (
+        (await prisma.cardRecipient.count({ where: { cardTypeId: id } })) +
+        (await prisma.card.count({ where: { cardTypeId: id } })) +
+        (await prisma.cardSeasonMessage.count({ where: { cardTypeId: id } }))
+      );
     default:
       return 0;
   }

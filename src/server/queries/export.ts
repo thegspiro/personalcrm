@@ -3,6 +3,12 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/client";
 import { plainDateFromDb } from "@/lib/dates";
+import {
+  DataKeyMissingError,
+  dataKeyAvailable,
+  decryptField,
+  type DataField,
+} from "@/server/crypto/data-encryption";
 import type { VCardContact } from "@/lib/export/vcard";
 import type { IcsEvent } from "@/lib/export/ics";
 
@@ -27,6 +33,10 @@ import type { IcsEvent } from "@/lib/export/ics";
  * Everything else an account can hold is here. A table that gains rows a
  * person entered has to be added, or the export quietly stops being what it
  * says it is — the same failure the list caps had, written to a file.
+ *
+ * Holiday card text is encrypted at rest and leaves here decrypted, under
+ * `cards`: ciphertext would be no use to a restore, and no column of it is
+ * left in any other part of the document (see `gatherAccount`).
  */
 
 const CONTACT_INCLUDE = {
@@ -74,10 +84,32 @@ const CONTACT_INCLUDE = {
  * the worst possible place for a limit nobody chose to put there.
  */
 export async function gatherAccount(ownerId: string) {
-  return prisma.$transaction(async (tx) => gatherWithin(tx, ownerId), {
-    timeout: 120_000,
-    maxWait: 10_000,
-  });
+  const { cardRows, preference, ...rest } = await prisma.$transaction(
+    async (tx) => gatherWithin(tx, ownerId),
+    { timeout: 120_000, maxWait: 10_000 },
+  );
+
+  // The two encrypted preference columns leave the row here and come back,
+  // decrypted, under `cards.settings`. Left in place they would put
+  // ciphertext in the file: useless to whoever restores it, and the one
+  // thing a person reading their own export cannot check. The label size and
+  // font are not encrypted and stay where every other preference is.
+  let exportedPreference: Omit<NonNullable<typeof preference>, "cardFromLine" | "cardReturnAddress"> | null =
+    null;
+  let storedFromLine: string | null = null;
+  let storedReturnAddress: string | null = null;
+  if (preference) {
+    const { cardFromLine, cardReturnAddress, ...others } = preference;
+    exportedPreference = others;
+    storedFromLine = cardFromLine;
+    storedReturnAddress = cardReturnAddress;
+  }
+
+  return {
+    ...rest,
+    preference: exportedPreference,
+    cards: exportCards(ownerId, cardRows, storedFromLine, storedReturnAddress),
+  };
 }
 
 async function gatherWithin(prisma: Prisma.TransactionClient, ownerId: string) {
@@ -99,6 +131,10 @@ async function gatherWithin(prisma: Prisma.TransactionClient, ownerId: string) {
     customFieldValues,
     preference,
     dashboardLayout,
+    cardRecipients,
+    cardSeasons,
+    cardSeasonMessages,
+    cards,
   ] = await Promise.all([
     // Named fields, never the whole row. The account's own display name and
     // email are part of what a restore has to put back; `passwordHash`,
@@ -146,6 +182,16 @@ async function gatherWithin(prisma: Prisma.TransactionClient, ownerId: string) {
     prisma.customFieldValue.findMany({ where: { ownerId } }),
     prisma.userPreference.findUnique({ where: { userId: ownerId } }),
     prisma.dashboardLayout.findUnique({ where: { userId: ownerId } }),
+    // Holiday cards. Read raw here, in the same snapshot as everything else,
+    // and decrypted after the transaction by `exportCards`.
+    prisma.cardRecipient.findMany({
+      where: { ownerId },
+      include: { members: { orderBy: { sortOrder: "asc" }, select: { contactId: true } } },
+      orderBy: { createdAt: "asc" },
+    }),
+    prisma.cardSeason.findMany({ where: { ownerId }, orderBy: { year: "asc" } }),
+    prisma.cardSeasonMessage.findMany({ where: { ownerId } }),
+    prisma.card.findMany({ where: { ownerId }, orderBy: { createdAt: "asc" } }),
   ]);
 
   return {
@@ -166,7 +212,128 @@ async function gatherWithin(prisma: Prisma.TransactionClient, ownerId: string) {
     customFieldValues,
     preference,
     dashboardLayout,
+    cardRows: { recipients: cardRecipients, seasons: cardSeasons, messages: cardSeasonMessages, cards },
   };
+}
+
+type CardRows = Awaited<ReturnType<typeof gatherWithin>>["cardRows"];
+
+/** Why the `cards` key is empty: stated in the file rather than left to guess. */
+export const CARDS_UNAVAILABLE = { unavailable: "DATA_ENCRYPTION_KEY is not configured" } as const;
+
+/**
+ * `{ [name]: plaintext }`, or `{ [name]: null, [name + "Unreadable"]: true }`
+ * when a stored value cannot be decrypted — a different key, a damaged value.
+ * Nothing stored is a plain `null` with no flag. Never the ciphertext: it is
+ * useless to a restore and unreadable to the person holding the file.
+ */
+function opened<K extends string>(
+  name: K,
+  stored: string | null,
+  ownerId: string,
+  field: DataField,
+): { [P in K]: string | null } & { [P in `${K}Unreadable`]?: true } {
+  const value = stored === null ? null : decryptField(stored, { ownerId, field });
+  const result: Record<string, string | true | null> = { [name]: value };
+  if (stored !== null && value === null) result[`${name}Unreadable`] = true;
+  return result as { [P in K]: string | null } & { [P in `${K}Unreadable`]?: true };
+}
+
+const RETURN_ADDRESS_PARTS = ["line1", "line2", "city", "region", "postalCode", "country"] as const;
+
+type ExportedReturnAddress = Record<(typeof RETURN_ADDRESS_PARTS)[number], string | null>;
+
+/** The return address's one encrypted JSON object, as its six parts. */
+function openedReturnAddress(
+  stored: string | null,
+  ownerId: string,
+): { returnAddress: ExportedReturnAddress | null; returnAddressUnreadable?: true } {
+  const { returnAddress: json } = opened("returnAddress", stored, ownerId, "userPreference.cardReturnAddress");
+  if (json === null) {
+    return stored === null ? { returnAddress: null } : { returnAddress: null, returnAddressUnreadable: true };
+  }
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!parsed || typeof parsed !== "object") throw new Error("not an object");
+    const o = parsed as Record<string, unknown>;
+    const parts = Object.fromEntries(
+      RETURN_ADDRESS_PARTS.map((part) => {
+        const value = o[part];
+        return [part, typeof value === "string" ? value : null];
+      }),
+    ) as ExportedReturnAddress;
+    return { returnAddress: parts };
+  } catch {
+    // Decrypts but is not the shape the settings form writes: as unreadable
+    // as a wrong key, and reported the same way.
+    return { returnAddress: null, returnAddressUnreadable: true };
+  }
+}
+
+/**
+ * The holiday card data, with every encrypted column decrypted for the
+ * owner. Not privacy-filtered, like everything else here: the export only
+ * runs with the lock open, so a card with a private member is included.
+ *
+ * Without `DATA_ENCRYPTION_KEY` the card text cannot be read, and exporting
+ * the ciphertext instead would hand over a file that looks like data and is
+ * not. So the key says why it is empty, and the rest of the export is
+ * unaffected.
+ */
+function exportCards(
+  ownerId: string,
+  rows: CardRows,
+  storedFromLine: string | null,
+  storedReturnAddress: string | null,
+) {
+  if (!dataKeyAvailable()) return CARDS_UNAVAILABLE;
+  try {
+    return {
+      recipients: rows.recipients.map((r) => ({
+        id: r.id,
+        memberContactIds: r.members.map((m) => m.contactId),
+        ...opened("envelopeName", r.envelopeName, ownerId, "cardRecipient.envelopeName"),
+        ...opened("greetingName", r.greetingName, ownerId, "cardRecipient.greetingName"),
+        ...opened("notes", r.notes, ownerId, "cardRecipient.notes"),
+        cardTypeId: r.cardTypeId,
+        addressId: r.addressId,
+        isActive: r.isActive,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+      })),
+      seasons: rows.seasons.map((s) => ({ id: s.id, year: s.year, createdAt: s.createdAt })),
+      messages: rows.messages.map((m) => ({
+        id: m.id,
+        seasonId: m.seasonId,
+        cardTypeId: m.cardTypeId,
+        ...opened("body", m.body, ownerId, "cardSeasonMessage.body"),
+        updatedAt: m.updatedAt,
+      })),
+      cards: rows.cards.map((c) => ({
+        id: c.id,
+        seasonId: c.seasonId,
+        recipientId: c.recipientId,
+        cardTypeId: c.cardTypeId,
+        cardTypeLabel: c.cardTypeLabel,
+        ...opened("personalNote", c.personalNote, ownerId, "card.personalNote"),
+        ...opened("fromLine", c.fromLine, ownerId, "card.fromLine"),
+        labelPrintedAt: c.labelPrintedAt,
+        sentAt: c.sentAt,
+        skipped: c.skipped,
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
+      })),
+      settings: {
+        ...opened("fromLine", storedFromLine, ownerId, "userPreference.cardFromLine"),
+        ...openedReturnAddress(storedReturnAddress, ownerId),
+      },
+    };
+  } catch (error) {
+    // `dataKeyAvailable` was checked above; this is only the key vanishing
+    // between the check and the read.
+    if (error instanceof DataKeyMissingError) return CARDS_UNAVAILABLE;
+    throw error;
+  }
 }
 
 export type AccountExport = Awaited<ReturnType<typeof gatherAccount>>;

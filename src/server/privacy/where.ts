@@ -177,3 +177,17 @@ export function householdPrivacyWhere(scope: PrivacyScope): Prisma.HouseholdWher
   if (scope.unlocked) return {};
   return { members: { none: { contact: { isPrivate: true } } } };
 }
+
+/**
+ * Applied to holiday card recipients, and to cards through their `recipient`.
+ *
+ * A recipient with a private member is hidden whole while the lock is closed,
+ * including a mixed public/private one. Its envelope line and greeting name
+ * the people on the card, so the private person is identifiable from the
+ * recipient itself even after the nested member list is filtered. A recipient
+ * with no members is retained: it holds nothing derived from a contact.
+ */
+export function cardRecipientPrivacyWhere(scope: PrivacyScope): Prisma.CardRecipientWhereInput {
+  if (scope.unlocked) return {};
+  return { members: { none: { contact: { isPrivate: true } } } };
+}

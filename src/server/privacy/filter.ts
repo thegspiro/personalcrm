@@ -5,6 +5,7 @@ import type { PrivacyScope } from "./where";
 export {
   associateNotePrivacyWhere,
   associatePrivacyWhere,
+  cardRecipientPrivacyWhere,
   contactPrivacyWhere,
   debtPrivacyWhere,
   factPrivacyWhere,

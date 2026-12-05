@@ -300,6 +300,17 @@ export const TAXONOMY_SEEDS: Record<TaxonomyKind, TaxonomySeed[]> = {
     { slug: "milestone", label: "Big day", icon: "Sparkles", color: "pink", metadata: { group: "Worth asking about" } },
     { slug: "other", label: "Other", icon: "CircleDot", color: "slate", metadata: { group: "Worth asking about" } },
   ],
+
+  /**
+   * What a holiday card says on the front. The label is the greeting itself,
+   * and it is copied onto each card when the card is made, so renaming one
+   * later does not rewrite a past year.
+   */
+  CARD_TYPE: [
+    { slug: "merry-christmas", label: "Merry Christmas", icon: "Trees", color: "green" },
+    { slug: "happy-holidays", label: "Happy Holidays", icon: "Snowflake", color: "sky" },
+    { slug: "happy-hanukkah", label: "Happy Hanukkah", icon: "Sparkles", color: "blue" },
+  ],
 };
 
 export const TAXONOMY_KIND_LABELS: Record<TaxonomyKind, { title: string; description: string }> = {
@@ -322,6 +333,7 @@ export const TAXONOMY_KIND_LABELS: Record<TaxonomyKind, { title: string; descrip
     title: "Going on in their life",
     description: "Trips, deadlines, and the rest of what people have on.",
   },
+  CARD_TYPE: { title: "Card types", description: "The greetings your holiday cards carry." },
 };
 
 /** Ordered for the settings UI. */
@@ -334,6 +346,7 @@ export const TAXONOMY_KIND_ORDER: TaxonomyKind[] = [
   "CONTACT_METHOD_TYPE",
   "MEETING_SOURCE",
   "GIFT_OCCASION",
+  "CARD_TYPE",
   "LIFE_EVENT_TYPE",
   "HAPPENING_TYPE",
   "DATING_STAGE",

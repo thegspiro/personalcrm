@@ -20,6 +20,10 @@ services:
       APP_URL: "${APP_URL:-http://localhost:3000}"
       # Generate one with: openssl rand -base64 48
       AUTH_SECRET: "${AUTH_SECRET:?set AUTH_SECRET in your .env file}"
+      # Encrypts holiday-card text at rest. Optional: left empty, the container
+      # generates one into /config/secrets.json. Generate your own with:
+      # openssl rand -base64 48
+      DATA_ENCRYPTION_KEY: "${DATA_ENCRYPTION_KEY:-}"
       PUID: "${PUID:-99}"
       PGID: "${PGID:-100}"
       TZ: "${TZ:-America/New_York}"

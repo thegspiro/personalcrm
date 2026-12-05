@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Archive, BellOff, EyeOff, Heart, History, MoreVertical, Pencil, Plus, Star, Trash2 } from "lucide-react";
+import { Archive, BellOff, EyeOff, Heart, History, Mail, MoreVertical, Pencil, Plus, Star, Trash2 } from "lucide-react";
 import { cn, displayName, initialsOf } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,7 @@ import { cadenceLabel } from "@/lib/cadence";
 import { formatPartialDate, type DatePrecision } from "@/lib/date-precision";
 import type { PlainDate } from "@/lib/dates";
 import { deleteContact, patchContact, setContactArchived, snoozeContact } from "@/server/actions/contacts";
+import { createRecipientAction } from "@/server/actions/cards";
 import { markAsRomantic } from "@/server/actions/dating";
 import { setPrivate } from "@/server/actions/privacy";
 
@@ -89,6 +90,7 @@ export function ContactHeader({
 }) {
   const router = useRouter();
   const [logging, setLogging] = React.useState(false);
+  const addingToCards = React.useRef(false);
 
   async function run(action: () => Promise<{ ok: boolean; error?: string }>, message: string) {
     const result = await action();
@@ -248,6 +250,35 @@ export function ContactHeader({
               </DropdownMenuItem>
             ) : null}
 
+            {/* Always offered, and never labelled with whether this person is
+                already on a card: they may be on several, and while the lock
+                is closed "already added" could point at a hidden card. */}
+            <DropdownMenuItem
+              onSelect={() => {
+                // One recipient per tap: a second tap while the first is in
+                // flight would create a second card.
+                if (addingToCards.current) return;
+                addingToCards.current = true;
+                const form = new FormData();
+                form.set("contactIds", contact.id);
+                void createRecipientAction(form)
+                  .then((result) => {
+                    if (!result.ok) {
+                      const detail = Object.values(result.fieldErrors ?? {});
+                      toast.error(detail.length > 0 ? detail.join(" ") : (result.error ?? "Could not add."));
+                      return;
+                    }
+                    toast.success("Added to your card list");
+                    router.push("/cards/recipients");
+                  })
+                  .finally(() => {
+                    addingToCards.current = false;
+                  });
+              }}
+            >
+              <Mail />
+              Add to card list
+            </DropdownMenuItem>
             {contact.cadenceDays ? (
               <>
                 <DropdownMenuSeparator />
