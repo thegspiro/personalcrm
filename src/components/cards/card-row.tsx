@@ -5,13 +5,13 @@ import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/input";
+import { Input, Textarea } from "@/components/ui/input";
 import { Field } from "@/components/ui/label";
 import { SubmitButton } from "@/components/form/submit-button";
 import { TermSelect, type TermOption } from "@/components/form/term-select";
 import { useAction } from "@/components/form/use-action";
 import { updateCardAction } from "@/server/actions/cards";
-import { UNREADABLE } from "@/lib/cards";
+import { CARD_NAME_MAX, CARD_TEXT_MAX, NO_CARD_TYPE_LABEL, UNREADABLE } from "@/lib/cards";
 import type { Readable } from "@/server/services/cards";
 
 /**
@@ -19,8 +19,9 @@ import type { Readable } from "@/server/services/cards";
  * what has happened to them lately, and how far the card has got.
  *
  * Every form here sends only the keys it means to change. An unreadable note
- * is shown as such with no input carrying its name, so saving anything else
- * on the card leaves the stored note exactly as it was. Sent, printed and
+ * or from line is shown as such with no input carrying its name, so saving
+ * anything else on the card leaves the stored value exactly as it was. The
+ * from line has its own form, so an unreadable note does not take it away. Sent, printed and
  * skipped are explicit buttons submitting "true" or "false": an unticked checkbox sends
  * nothing at all, which the action reads as "leave it".
  */
@@ -34,8 +35,10 @@ export interface CardRowItem {
   mailable: boolean;
   hasArchivedMember: boolean;
   personalNote: Readable | null;
+  /** This card's own from line; null means the account's is used. */
+  fromLine: Readable | null;
   lastYearNote: Readable | null;
-  /** Already formatted: "Moved to Arlington (August)". */
+  /** Already formatted: "Alex: Moved to Arlington (August)". */
   lifeEvents: string[];
   printed: boolean;
   sent: boolean;
@@ -50,10 +53,13 @@ export function CardRow({
   card,
   year,
   cardTypes,
+  accountFromLine,
 }: {
   card: CardRowItem;
   year: number;
   cardTypes: TermOption[];
+  /** The account's from line, shown as the placeholder; null when unset or unreadable. */
+  accountFromLine: string | null;
 }) {
   const run = useAction();
   const [changingType, setChangingType] = React.useState(false);
@@ -61,6 +67,7 @@ export function CardRow({
   const name = readable(card.envelopeName);
   const greeting = readable(card.greetingName);
   const note = card.personalNote === null ? "" : readable(card.personalNote);
+  const fromLine = card.fromLine === null ? "" : readable(card.fromLine);
   // A type turned off since is not among the choices, so the select opens on
   // "No card type". The form is only ever saved on purpose, and says so.
   const typeTurnedOff = card.cardTypeId !== null && !cardTypes.some((term) => term.id === card.cardTypeId);
@@ -89,7 +96,7 @@ export function CardRow({
             </p>
           </div>
           <Badge variant={card.cardTypeId ? "default" : "muted"} className="shrink-0">
-            {card.cardTypeLabel ?? "No card type"}
+            {card.cardTypeLabel ?? NO_CARD_TYPE_LABEL}
           </Badge>
         </div>
 
@@ -114,7 +121,7 @@ export function CardRow({
                 id={`card-${card.id}-note`}
                 name="personalNote"
                 rows={2}
-                maxLength={2000}
+                maxLength={CARD_TEXT_MAX}
                 defaultValue={note}
                 placeholder="Add a personal note (optional)"
               />
@@ -124,6 +131,36 @@ export function CardRow({
                 Save note
               </SubmitButton>
             </div>
+          </form>
+        )}
+
+        {fromLine === null ? (
+          <div className="grid gap-1.5">
+            <p className="text-xs font-medium text-muted-foreground">From line</p>
+            <p className="text-sm italic text-muted-foreground">{UNREADABLE}</p>
+          </div>
+        ) : (
+          // Keyed by the stored value, like the note. Empty submits clear it,
+          // and the card is then signed with the account's from line.
+          <form key={fromLine} action={submit("Saved")} className="flex min-w-0 flex-wrap items-end gap-2">
+            <input type="hidden" name="id" value={card.id} />
+            <Field
+              label="From line"
+              htmlFor={`card-${card.id}-from`}
+              hint="Leave empty to sign it with your usual from line."
+              className="min-w-0 flex-1"
+            >
+              <Input
+                id={`card-${card.id}-from`}
+                name="fromLine"
+                maxLength={CARD_NAME_MAX}
+                defaultValue={fromLine}
+                placeholder={accountFromLine ?? "From"}
+              />
+            </Field>
+            <SubmitButton size="sm" variant="outline">
+              Save from line
+            </SubmitButton>
           </form>
         )}
 
@@ -212,7 +249,7 @@ export function CardRow({
               label={`Card for ${year}`}
               terms={cardTypes}
               defaultValue={card.cardTypeId}
-              placeholder="No card type"
+              placeholder={NO_CARD_TYPE_LABEL}
             />
             {typeTurnedOff ? (
               <p className="text-xs text-muted-foreground">

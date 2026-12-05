@@ -3,7 +3,7 @@ import Link from "next/link";
 import { getUserContext } from "@/server/user/context";
 import { privacyScope } from "@/server/privacy/filter";
 import { dataKeyAvailable } from "@/server/crypto/data-encryption";
-import { getYearView, type CardRow as CardRowData } from "@/server/queries/cards";
+import { getCardSettings, getYearView, type CardRow as CardRowData } from "@/server/queries/cards";
 import { listTerms } from "@/server/taxonomy/queries";
 import { cardYearFromParam, isValidCardYear } from "@/lib/cards";
 import { cn } from "@/lib/utils";
@@ -23,10 +23,13 @@ export const dynamic = "force-dynamic";
 
 const MONTH = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
 
-/** "Moved to Arlington (August)"; a year-only event names no month it never had. */
+/**
+ * "Alex: Moved to Arlington (August)", naming whose event it is on a card for
+ * several people; a year-only event names no month it never had.
+ */
 function lifeEventText(event: CardRowData["lifeEvents"][number]): string {
   const when = event.precision === "YEAR" ? String(event.date.getUTCFullYear()) : MONTH.format(event.date);
-  return `${event.title} (${when})`;
+  return `${event.contactName}: ${event.title} (${when})`;
 }
 
 /**
@@ -52,6 +55,7 @@ function toItem(card: CardRowData): CardRowItem {
     mailable: card.mailable,
     hasArchivedMember: card.hasArchivedMember,
     personalNote: card.personalNote,
+    fromLine: card.fromLine,
     lastYearNote: card.lastYearNote,
     lifeEvents: card.lifeEvents.map(lifeEventText),
     printed: card.labelPrintedAt !== null,
@@ -81,10 +85,13 @@ export default async function CardsPage({
   const year = cardYearFromParam(params.year, now, timezone);
   const scope = await privacyScope();
 
-  const [view, cardTypes] = await Promise.all([
+  const [view, cardTypes, settings] = await Promise.all([
     getYearView(user.id, scope, year, now, timezone),
     listTerms(user.id, "CARD_TYPE"),
+    getCardSettings(user.id),
   ]);
+  // The per-card from line's placeholder; "From" when unset or unreadable.
+  const accountFromLine = settings.fromLine && "value" in settings.fromLine ? settings.fromLine.value : null;
 
   // Filters narrow rows the query already filtered for the lock; nothing here
   // counts anything the summary does not already show.
@@ -103,11 +110,15 @@ export default async function CardsPage({
   const base = `/cards?year=${year}`;
   const chips = [
     { href: base, label: "All", active: !typeFilter && !statusFilter },
-    ...view.byType.map((type) => ({
-      href: `${base}&type=${type.cardTypeId ?? "none"}`,
-      label: type.label,
-      active: typeFilter === (type.cardTypeId ?? "none"),
-    })),
+    // One chip per type: the summary can list a type twice (sent cards under
+    // the label they went out with), but the filter is by type.
+    ...view.byType
+      .filter((type, index) => view.byType.findIndex((t) => t.cardTypeId === type.cardTypeId) === index)
+      .map((type) => ({
+        href: `${base}&type=${type.cardTypeId ?? "none"}`,
+        label: type.label,
+        active: typeFilter === (type.cardTypeId ?? "none"),
+      })),
     ...(Object.keys(STATUS_FILTERS) as StatusFilter[]).map((key) => ({
       href: `${base}&filter=${key}`,
       label: STATUS_FILTERS[key].label,
@@ -210,7 +221,13 @@ export default async function CardsPage({
           ) : (
             <ul aria-label="Cards" className="grid grid-cols-[minmax(0,1fr)] gap-2">
               {shown.map((card) => (
-                <CardRow key={card.id} card={toItem(card)} year={year} cardTypes={cardTypes} />
+                <CardRow
+                  key={card.id}
+                  card={toItem(card)}
+                  year={year}
+                  cardTypes={cardTypes}
+                  accountFromLine={accountFromLine}
+                />
               ))}
             </ul>
           )}

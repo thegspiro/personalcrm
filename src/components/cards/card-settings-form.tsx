@@ -4,7 +4,15 @@ import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/label";
 import { SubmitButton } from "@/components/form/submit-button";
 import { useAction } from "@/components/form/use-action";
-import { LABEL_FONTS, LABEL_MAX_IN, LABEL_MIN_IN, UNREADABLE, type LabelFont } from "@/lib/cards";
+import {
+  CARD_NAME_MAX,
+  CARD_POSTAL_MAX,
+  LABEL_FONTS,
+  LABEL_MAX_IN,
+  LABEL_MIN_IN,
+  UNREADABLE,
+  type LabelFont,
+} from "@/lib/cards";
 import { saveCardSettingsAction } from "@/server/actions/cards";
 import type { CardSettings } from "@/server/queries/cards";
 
@@ -18,7 +26,7 @@ import type { CardSettings } from "@/server/queries/cards";
  * survives a save of the label size.
  */
 
-export const LABEL_FONT_TITLES: Record<LabelFont, { title: string; detail: string }> = {
+const LABEL_FONT_TITLES: Record<LabelFont, { title: string; detail: string }> = {
   script: { title: "Script", detail: "A handwritten name over a serif address" },
   garamond: { title: "Garamond", detail: "A classic book face throughout" },
   playfair: { title: "Playfair", detail: "A high-contrast display face" },
@@ -56,7 +64,7 @@ export function CardSettingsForm({ settings }: { settings: CardSettings }) {
             <Input
               id="card-from-line"
               name="cardFromLine"
-              maxLength={191}
+              maxLength={CARD_NAME_MAX}
               defaultValue={fromLine}
               placeholder="Love from the Whitfields"
             />
@@ -92,7 +100,7 @@ export function CardSettingsForm({ settings }: { settings: CardSettings }) {
                 <Input
                   id={`card-${field.key}`}
                   name={field.key}
-                  maxLength={field.part === "postalCode" ? 32 : 191}
+                  maxLength={field.part === "postalCode" ? CARD_POSTAL_MAX : CARD_NAME_MAX}
                   defaultValue={address ? address.value[field.part] : ""}
                 />
               </Field>

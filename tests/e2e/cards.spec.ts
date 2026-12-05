@@ -23,6 +23,7 @@ const STREET_TWO = () => `22 Ivy Court ${STAMP}`;
 const TYPE = "Happy Hanukkah";
 const MESSAGE = () => `Wishing you a bright season, from ${project()} ${STAMP}`;
 const NOTE = () => `So good to see you this summer ${STAMP}`;
+const FROM_LINE = () => `Love from the ${project()} household ${STAMP}`;
 
 /** Sixty characters, and four address lines below it. */
 const LONG_NAME =
@@ -323,11 +324,38 @@ test("a standard message and a personal note survive a reload", async ({
       .getByRole("article", { name: ONE(), exact: true })
       .getByLabel("Personal note"),
   ).toHaveValue(NOTE());
+
+  // This card's own from line, in place of the account's.
+  const fromCard = page.getByRole("article", { name: ONE(), exact: true });
+  await fromCard.getByLabel("From line").fill(FROM_LINE());
+  await fromCard.getByRole("button", { name: "Save from line" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(
+    page
+      .getByRole("article", { name: ONE(), exact: true })
+      .getByLabel("From line"),
+  ).toHaveValue(FROM_LINE());
 });
 
 test("the label page asks for the password first, is never cached, and marks labels printed", async ({
   page,
 }) => {
+  // The page's inline <style> and the bundled font files must pass the
+  // Content-Security-Policy: collect every violation the browser reports.
+  const consoleViolations: string[] = [];
+  page.on("console", (message) => {
+    if (/Content Security Policy|Content-Security-Policy/i.test(message.text())) {
+      consoleViolations.push(message.text());
+    }
+  });
+  await page.addInitScript(() => {
+    const store = window as unknown as { __cspViolations: string[] };
+    store.__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (event) => {
+      store.__cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`);
+    });
+  });
   await ensureSignedIn(page);
   await page.goto(`/cards?year=${YEAR}`);
   const printedBefore = await stat(page, "Labels printed");
@@ -360,6 +388,11 @@ test("the label page asks for the password first, is never cached, and marks lab
   await expect(two).toBeVisible();
   await expect(one).toContainText(STREET_ONE());
   await expect(two).toContainText(STREET_TWO());
+  await page.evaluate(() => document.fonts.ready);
+  expect(
+    await page.evaluate(() => (window as unknown as { __cspViolations: string[] }).__cspViolations),
+  ).toEqual([]);
+  expect(consoleViolations).toEqual([]);
 
   await markPrinted(page);
 

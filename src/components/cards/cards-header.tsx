@@ -63,7 +63,7 @@ export function CardsHeader({
   );
 }
 
-export const KEY_MISSING_MESSAGE =
+const KEY_MISSING_MESSAGE =
   "Card data is encrypted, and this installation has no encryption key configured. Set DATA_ENCRYPTION_KEY and restart.";
 
 /** Shown in place of every card page's content while no key is configured. */

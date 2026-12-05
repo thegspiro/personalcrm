@@ -7,7 +7,7 @@ import { Field, Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/form/submit-button";
 import { useAction } from "@/components/form/use-action";
 import { saveSeasonMessageAction } from "@/server/actions/cards";
-import { UNREADABLE } from "@/lib/cards";
+import { CARD_TEXT_MAX, UNREADABLE } from "@/lib/cards";
 import type { Readable } from "@/server/services/cards";
 
 /**
@@ -69,7 +69,7 @@ export function MessageEditor({
               htmlFor={fieldId}
               hint="Leave it empty to remove it."
             >
-              <Textarea id={fieldId} name="body" rows={5} maxLength={2000} defaultValue={current} />
+              <Textarea id={fieldId} name="body" rows={5} maxLength={CARD_TEXT_MAX} defaultValue={current} />
             </Field>
             <div>
               <SubmitButton size="sm">Save message</SubmitButton>

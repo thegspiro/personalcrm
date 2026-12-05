@@ -29,7 +29,7 @@ export function YearSummary({
         {byType.length > 0 ? (
           <ul aria-label="Cards by type" className="grid gap-2.5">
             {byType.map((type) => (
-              <li key={type.cardTypeId ?? "none"} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
+              <li key={`${type.cardTypeId ?? "none"}:${type.label}`} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
                 <span className="truncate text-sm">{type.label}</span>
                 <span className="text-sm font-semibold tabular-nums">{type.count}</span>
                 {/* Decoration only: the count beside it carries the number. */}
