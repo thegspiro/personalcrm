@@ -321,6 +321,47 @@ describe.skipIf(!hasTestDatabase)("settings counts under the lock", () => {
     expect((await prisma.card.findFirstOrThrow()).cardTypeId).toBe(onCard.id);
   });
 
+  it("refuses to delete a card type while locked, the same whether or not anything uses it", async () => {
+    const [used, unused] = await prisma.taxonomyTerm.findMany({
+      where: { ownerId, kind: "CARD_TYPE" },
+      orderBy: { sortOrder: "asc" },
+      take: 2,
+    });
+    // Used only by a recipient the lock hides: the locked tally reads 0 for both.
+    const hidden = await prisma.cardRecipient.create({
+      data: { ownerId, envelopeName: "placeholder", greetingName: "placeholder", cardTypeId: used.id },
+    });
+    await prisma.cardRecipientMember.create({
+      data: { recipientId: hidden.id, ownerId, contactId: privateId, sortOrder: 0 },
+    });
+    expect(await usageFor(used.id)).toBe(0);
+    expect(await usageFor(unused.id)).toBe(0);
+
+    const lockedUsed = await deleteTerm(used.id);
+    const lockedUnused = await deleteTerm(unused.id);
+
+    expect(lockedUsed).toEqual({ ok: false, error: "Unlock to delete a card type." });
+    expect(lockedUnused).toEqual(lockedUsed);
+    expect(await prisma.taxonomyTerm.count({ where: { id: { in: [used.id, unused.id] } } })).toBe(2);
+
+    state.unlocked = true;
+    const unlockedUsed = await deleteTerm(used.id);
+    expect(unlockedUsed.ok).toBe(false);
+    expect(unlockedUsed.error).toMatch(/^1 record uses this\./);
+    expect(await deleteTerm(unused.id)).toMatchObject({ ok: true });
+    expect(await prisma.taxonomyTerm.count({ where: { id: unused.id } })).toBe(0);
+    expect(await prisma.taxonomyTerm.count({ where: { id: used.id } })).toBe(1);
+  });
+
+  it("still deletes an unused term of another kind while locked", async () => {
+    const category = await prisma.taxonomyTerm.create({
+      data: { ownerId, kind: "FACT_CATEGORY", slug: "unused-for-test", label: "Unused" },
+    });
+
+    expect(await deleteTerm(category.id)).toMatchObject({ ok: true });
+    expect(await prisma.taxonomyTerm.count({ where: { id: category.id } })).toBe(0);
+  });
+
   it("counts custom-field values the same way", async () => {
     const [onContacts, onProfiles] = await Promise.all([
       prisma.customFieldDefinition.create({

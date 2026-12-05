@@ -3,9 +3,11 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:cr
 /**
  * Encrypting personal text at rest, under `DATA_ENCRYPTION_KEY`.
  *
- * Holiday-card fields hold names, addresses, notes and messages. They sit in a
- * database that ends up in every backup, so each value is encrypted before it
- * is written. The key is its own value rather than something derived from
+ * Holiday-card fields hold names, notes, messages, from lines and the
+ * account's own return address. They sit in a database that ends up in every
+ * backup, so each value is encrypted before it is written. Recipients' mailing
+ * addresses are not among them: those are the contacts' own `Address` rows,
+ * still plain text, which a card only points at. The key is its own value rather than something derived from
  * `AUTH_SECRET`: rotating the session secret must not make every stored card
  * unreadable, and the reverse.
  *

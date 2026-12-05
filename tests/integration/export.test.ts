@@ -400,7 +400,7 @@ describe.skipIf(!hasTestDatabase)("account export", () => {
         ],
       });
       const season = await prisma.cardSeason.create({ data: { ownerId: state.ownerId, year: 2026 } });
-      await prisma.cardSeasonMessage.create({
+      const message = await prisma.cardSeasonMessage.create({
         data: {
           ownerId: state.ownerId,
           seasonId: season.id,
@@ -436,7 +436,7 @@ describe.skipIf(!hasTestDatabase)("account export", () => {
           ),
         },
       });
-      return { tom, ann, home, type, recipient, season, card };
+      return { tom, ann, home, type, recipient, season, message, card };
     }
 
     async function exported() {
@@ -457,7 +457,7 @@ describe.skipIf(!hasTestDatabase)("account export", () => {
 
     it("carries the card list with its text readable", async () => {
       state.unlocked = true;
-      const { tom, ann, home, type, recipient, season, card } = await fullCardAccount();
+      const { tom, ann, home, type, recipient, season, message, card } = await fullCardAccount();
 
       const { account } = await exported();
 
@@ -474,9 +474,18 @@ describe.skipIf(!hasTestDatabase)("account export", () => {
         isActive: true,
       });
       expect(r).not.toHaveProperty("envelopeNameUnreadable");
-      expect(account.cards.seasons).toEqual([{ id: season.id, year: 2026 }]);
+      // Every unencrypted column is carried; JSON turns the dates into ISO strings.
+      expect(account.cards.seasons).toEqual([
+        { id: season.id, year: 2026, createdAt: season.createdAt.toISOString() },
+      ]);
       expect(account.cards.messages).toEqual([
-        { seasonId: season.id, cardTypeId: type.id, body: "Warmest wishes" },
+        {
+          id: message.id,
+          seasonId: season.id,
+          cardTypeId: type.id,
+          body: "Warmest wishes",
+          updatedAt: message.updatedAt.toISOString(),
+        },
       ]);
       expect(account.cards.cards[0]).toMatchObject({
         id: card.id,
@@ -488,6 +497,8 @@ describe.skipIf(!hasTestDatabase)("account export", () => {
         labelPrintedAt: null,
         sentAt: null,
         skipped: false,
+        createdAt: card.createdAt.toISOString(),
+        updatedAt: card.updatedAt.toISOString(),
       });
       expect(account.cards.settings).toEqual({
         fromLine: "With love, G",

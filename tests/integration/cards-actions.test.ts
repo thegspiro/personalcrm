@@ -19,13 +19,13 @@ const state = vi.hoisted(() => ({
   enabled: false,
   unlocked: true,
   token: null as string | null,
-  revalidated: [] as string[],
+  revalidated: [] as [string, string | undefined][],
 }));
 
 vi.mock("@/server/db/client", async () => ({ prisma: (await import("./db")).prisma }));
 vi.mock("next/cache", () => ({
-  revalidatePath: (path: string) => {
-    state.revalidated.push(path);
+  revalidatePath: (path: string, type?: string) => {
+    state.revalidated.push([path, type]);
   },
 }));
 vi.mock("next/headers", () => ({
@@ -304,7 +304,8 @@ describe.skipIf(!hasTestDatabase)("card actions", () => {
 
     await recipient({ contactIds: tom.id });
 
-    expect(state.revalidated).toContain("/cards");
+    // The layout, so every card page under /cards is refreshed, not only the year view.
+    expect(state.revalidated).toEqual([["/cards", "layout"]]);
   });
 
   // ------------------------------------------------- the blanking rule
@@ -665,6 +666,44 @@ describe.skipIf(!hasTestDatabase)("card actions", () => {
     expect(row.addressId).toBeNull();
   });
 
+  it("saves a change of people that drops the address's owner, with the old address still in the form, and clears it", async () => {
+    const tom = await person("Tom");
+    const ann = await person("Ann");
+    const home = await address(tom.id);
+    const id = await recipient({ contactIds: [tom.id, ann.id], addressId: home.id });
+
+    // The edit form as rendered: names, notes, the address select on Tom's address, new people.
+    const result = await updateRecipientAction(
+      form({ id, envelopeName: "Ann", greetingName: "Ann", notes: "", addressId: home.id, contactIds: ann.id }),
+    );
+
+    expect(result.ok).toBe(true);
+    const row = await recipientRow(id);
+    expect(row.members.map((m) => m.contactId)).toEqual([ann.id]);
+    expect(row.addressId).toBeNull();
+  });
+
+  it("round-trips a card's own from line through the fromLine key, and clears it when sent empty", async () => {
+    const tom = await person("Tom");
+    const id = await recipient({ contactIds: tom.id });
+    await startYear();
+    const card = await cardFor(id);
+
+    const written = await updateCardAction(form({ id: card.id, fromLine: "  Love, the Whitfields  " }));
+    expect(written.ok).toBe(true);
+    const stored = (await cardFor(id)).fromLine;
+    expect(stored?.startsWith("d1.")).toBe(true);
+    expect(stored).not.toContain("the Whitfields");
+    expect(readField(stored, { ownerId, field: "card.fromLine" })).toEqual({ value: "Love, the Whitfields" });
+
+    const tooLong = await updateCardAction(form({ id: card.id, fromLine: "x".repeat(192) }));
+    expect(tooLong.fieldErrors?.fromLine).toBeTruthy();
+    expect((await cardFor(id)).fromLine).toBe(stored);
+
+    expect((await updateCardAction(form({ id: card.id, fromLine: "" }))).ok).toBe(true);
+    expect((await cardFor(id)).fromLine).toBeNull();
+  });
+
   it("clears a card's type when present and empty, and leaves it when absent", async () => {
     const tom = await person("Tom");
     const [type] = await cardTypes();
@@ -739,6 +778,43 @@ describe.skipIf(!hasTestDatabase)("card actions", () => {
     expect(update).toMatchObject({ ok: false, error: NOT_FOUND });
     expect(remove).toMatchObject({ ok: false, error: NOT_FOUND });
     expect((await recipientRow(id)).greetingName).toBe(before.greetingName);
+  });
+
+  it("re-checks the lock for a card: one whose recipient is hidden reads as not found and is left as it was", async () => {
+    const secret = await person("Secret", null, { isPrivate: true });
+    const id = await recipient({ contactIds: secret.id });
+    await startYear();
+    const before = await cardFor(id);
+    state.enabled = true;
+    state.unlocked = false;
+
+    const result = await updateCardAction(
+      form({ id: before.id, skipped: "true", sent: "true", printed: "true", personalNote: "Hello", fromLine: "" }),
+    );
+
+    expect(result).toMatchObject({ ok: false, error: NOT_FOUND });
+    expect(await updateCardAction(form({ id: "no-such-card", skipped: "true" }))).toEqual(result);
+    expect(await cardFor(id)).toEqual(before);
+  });
+
+  it("with the lock closed neither marks nor counts a hidden card's label", async () => {
+    await signIn();
+    const tom = await person("Tom");
+    const secret = await person("Secret", null, { isPrivate: true });
+    const shown = await recipient({ contactIds: tom.id });
+    const hidden = await recipient({ contactIds: secret.id });
+    await startYear();
+    const shownCard = await cardFor(shown);
+    const hiddenCard = await cardFor(hidden);
+    expect((await confirmLabelAccessAction(form({ currentPassword: PASSWORD }))).ok).toBe(true);
+    state.enabled = true;
+    state.unlocked = false;
+
+    const result = await markLabelsPrintedAction(form({ cardIds: [shownCard.id, hiddenCard.id] }));
+
+    expect(result).toMatchObject({ ok: true, data: { marked: 1 } });
+    expect((await cardFor(shown)).labelPrintedAt).toBeInstanceOf(Date);
+    expect((await cardFor(hidden)).labelPrintedAt).toBeNull();
   });
 
   // --------------------------------------------------- cross-account

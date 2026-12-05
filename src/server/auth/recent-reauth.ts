@@ -48,6 +48,7 @@ async function currentSession() {
     where: { tokenHash: hashSessionToken(token) },
     select: {
       id: true,
+      userId: true,
       expiresAt: true,
       reauthenticatedAt: true,
       user: { select: { isActive: true } },
@@ -61,14 +62,16 @@ function usable(session: { expiresAt: Date; user: { isActive: boolean } }, now: 
 }
 
 /**
- * Record that the password was just re-entered, on this session's row only.
- * Call it after `confirmPasswordForOwner` succeeds. Without a usable session
- * there is nothing to mark, and nothing is written.
+ * Record that `ownerId` just re-entered their password, on this session's row
+ * only. Call it after `confirmPasswordForOwner(ownerId, …)` succeeds. Without
+ * a usable session, or when the cookie's session belongs to another account
+ * than the one whose password was checked, nothing is written: a correct
+ * password for one account must never open the window on another's session.
  */
-export async function markReauthenticated(): Promise<void> {
+export async function markReauthenticated(ownerId: string): Promise<void> {
   const now = new Date();
   const session = await currentSession();
-  if (!session || !usable(session, now)) return;
+  if (!session || session.userId !== ownerId || !usable(session, now)) return;
   await prisma.session.update({
     where: { id: session.id },
     data: { reauthenticatedAt: now },

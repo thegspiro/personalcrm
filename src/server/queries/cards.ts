@@ -7,9 +7,11 @@ import {
   type PrivacyScope,
 } from "@/server/privacy/where";
 import { dataKeyAvailable } from "@/server/crypto/data-encryption";
-import { readField, type Readable } from "@/server/services/cards";
+import { MAX_LABELS_PER_MARK, readField, type Readable } from "@/server/services/cards";
 import {
+  NO_CARD_TYPE_LABEL,
   isMailable,
+  labelFontSizePt,
   labelLines,
   lifeEventWindowStart,
   resolveLabelFont,
@@ -44,6 +46,8 @@ export interface CardRow {
   mailable: boolean;
   hasArchivedMember: boolean;
   personalNote: Readable | null;
+  /** This card's own from line; null means the account's is used. */
+  fromLine: Readable | null;
   lastYearNote: Readable | null;
   /** `precision` says how much of `date` is real: a year-only event names no month. */
   lifeEvents: { id: string; title: string; date: Date; precision: DatePrecision; contactName: string }[];
@@ -56,7 +60,12 @@ export interface YearView {
   year: number;
   seasonExists: boolean;
   total: number;
-  /** A null id is a card with no type, labelled "No card type". */
+  /**
+   * A null id is a card with no type, labelled "No card type". One type can
+   * appear twice: sent cards keep the label their type had when they went
+   * out, and are counted under it when it differs from the live one, so the
+   * summary reads as the rows do.
+   */
   byType: { cardTypeId: string | null; label: string; count: number }[];
   addressed: number;
   missingAddress: number;
@@ -79,11 +88,16 @@ export interface RecipientRow {
   members: {
     contactId: string;
     name: string;
-    addresses: { id: string; label: string | null; summary: string }[];
+    isArchived: boolean;
+    /**
+     * Each address as one option's text: its label, city and region, never
+     * the street or postal code (see `addressOptionTexts`).
+     */
+    addresses: { id: string; text: string }[];
   }[];
 }
 
-export const NO_CARD_TYPE_LABEL = "No card type";
+export { NO_CARD_TYPE_LABEL };
 
 /** Most life events shown on one card. */
 const LIFE_EVENTS_PER_CARD = 5;
@@ -111,14 +125,33 @@ function mailableFor(r: { addressId: string | null; address: LabelAddress | null
   return r.members.length > 0 && r.addressId !== null && isMailable(r.address);
 }
 
-/** "12 Oak St, Falls Church"; whatever parts exist when those two do not. */
-function addressSummary(address: LabelAddress): string {
-  const primary = [address.line1, address.city].map((p) => (p ?? "").trim()).filter(Boolean);
-  if (primary.length > 0) return primary.join(", ");
-  return [address.line2, address.region, address.postalCode, address.country]
-    .map((p) => (p ?? "").trim())
-    .filter(Boolean)
-    .join(", ");
+/** How many characters of the street tell two otherwise identical options apart. */
+const STREET_FRAGMENT_LENGTH = 12;
+
+/**
+ * The option text for each of one person's addresses: "Home · Falls Church,
+ * VA", or "Falls Church, VA" with no label, or "Address 2" (by position) when
+ * neither says anything. The card list is not behind the label page's
+ * password re-entry, so it names a place, not a street: the street's first
+ * twelve characters are added only where two of this person's options would
+ * otherwise read the same. Nothing else of `line1`, and nothing of `line2` or
+ * the postal code, leaves this function.
+ */
+function addressOptionTexts(
+  addresses: { id: string; label: string | null; line1: string | null; city: string | null; region: string | null }[],
+): { id: string; text: string }[] {
+  const trim = (value: string | null) => (value ?? "").trim();
+  const base = addresses.map((a, index) => {
+    const place = [trim(a.city), trim(a.region)].filter(Boolean).join(", ");
+    return [trim(a.label), place].filter(Boolean).join(" · ") || `Address ${index + 1}`;
+  });
+  return addresses.map((a, index) => {
+    const ambiguous = base.some((other, j) => j !== index && other === base[index]);
+    const street = trim(a.line1);
+    const text =
+      ambiguous && street !== "" ? `${base[index]} · ${street.slice(0, STREET_FRAGMENT_LENGTH)}…` : base[index];
+    return { id: a.id, text };
+  });
 }
 
 /**
@@ -180,6 +213,7 @@ export async function getYearView(
       cardTypeId: true,
       cardTypeLabel: true,
       personalNote: true,
+      fromLine: true,
       labelPrintedAt: true,
       sentAt: true,
       skipped: true,
@@ -266,6 +300,7 @@ export async function getYearView(
         mailable: mailableFor(row.recipient),
         hasArchivedMember: row.recipient.members.some((m) => m.contact.isArchived),
         personalNote: readField(row.personalNote, { ownerId, field: "card.personalNote" }),
+        fromLine: readField(row.fromLine, { ownerId, field: "card.fromLine" }),
         lastYearNote: readField(lastNote, { ownerId, field: "card.personalNote" }),
         lifeEvents,
         labelPrintedAt: row.labelPrintedAt,
@@ -280,26 +315,27 @@ export async function getYearView(
 
   // Every number below is counted from `rows`, the same filtered set as `cards`.
   const counted = rows.filter((r) => !r.skipped);
-  const types = new Map<string | null, { label: string; sortOrder: number; count: number }>();
+  // Keyed by type and label: a sent card is grouped under the label its row
+  // shows (the saved copy), so a type renamed since appears under both names.
+  const types = new Map<string, { cardTypeId: string | null; label: string; sortOrder: number; count: number }>();
   for (const r of counted) {
-    const entry = types.get(r.cardTypeId);
+    const live = r.cardTypeId && r.cardType ? r.cardType.label : null;
+    const label = live === null ? NO_CARD_TYPE_LABEL : r.sentAt && r.cardTypeLabel ? r.cardTypeLabel : live;
+    const key = `${r.cardTypeId ?? ""}\u0000${label}`;
+    const entry = types.get(key);
     if (entry) {
       entry.count += 1;
     } else {
-      types.set(r.cardTypeId, {
-        label: r.cardTypeId && r.cardType ? r.cardType.label : NO_CARD_TYPE_LABEL,
-        sortOrder: r.cardType?.sortOrder ?? 0,
-        count: 1,
-      });
+      types.set(key, { cardTypeId: r.cardTypeId, label, sortOrder: r.cardType?.sortOrder ?? 0, count: 1 });
     }
   }
-  const byType = [...types.entries()]
-    .sort(([aId, a], [bId, b]) => {
-      if (aId === null && bId !== null) return 1;
-      if (aId !== null && bId === null) return -1;
+  const byType = [...types.values()]
+    .sort((a, b) => {
+      if (a.cardTypeId === null && b.cardTypeId !== null) return 1;
+      if (a.cardTypeId !== null && b.cardTypeId === null) return -1;
       return a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
     })
-    .map(([cardTypeId, { label, count }]) => ({ cardTypeId, label, count }));
+    .map(({ cardTypeId, label, count }) => ({ cardTypeId, label, count }));
 
   const addressed = counted.filter((r) => mailableFor(r.recipient)).length;
 
@@ -382,7 +418,11 @@ export async function listRecipients(ownerId: string, scope: PrivacyScope): Prom
               lastName: true,
               nickname: true,
               isArchived: true,
-              addresses: { select: { id: true, label: true, ...ADDRESS_SELECT } },
+              // Only what the option text uses: no line2, postal code or country.
+              addresses: {
+                orderBy: { id: "asc" },
+                select: { id: true, label: true, line1: true, city: true, region: true },
+              },
             },
           },
         },
@@ -406,7 +446,8 @@ export async function listRecipients(ownerId: string, scope: PrivacyScope): Prom
       members: row.members.map((m) => ({
         contactId: m.contactId,
         name: displayName(m.contact),
-        addresses: m.contact.addresses.map((a) => ({ id: a.id, label: a.label, summary: addressSummary(a) })),
+        isArchived: m.contact.isArchived,
+        addresses: addressOptionTexts(m.contact.addresses),
       })),
     }))
     .sort(byEnvelopeName)
@@ -415,9 +456,12 @@ export async function listRecipients(ownerId: string, scope: PrivacyScope): Prom
 
 // ---------------------------------------------------------------- labels
 
+/** Why a card is listed under "Left out" instead of printing. */
+export type LabelSkipReason = "no-address" | "unreadable-name" | "no-name" | "too-many-lines";
+
 export interface LabelSheet {
   labels: { cardId: string; lines: string[] }[];
-  skipped: { cardId: string; envelopeName: Readable }[];
+  skipped: { cardId: string; envelopeName: Readable; reason: LabelSkipReason }[];
   widthIn: number;
   heightIn: number;
   font: LabelFont;
@@ -452,13 +496,15 @@ function homeCountryFrom(stored: string | null, ownerId: string): string | null 
  *
  * `"unprinted"` is every card of the year not skipped and not yet printed.
  * `{ cardIds }` is those ids among the caller's visible, non-skipped cards of
- * that year — already-printed ones included, so a label can be reprinted. An
- * id that is another account's, hidden by the lock, of another year or does
- * not exist is silently absent, so the sheet cannot be used to probe ids.
+ * that year — already-printed ones included, so a label can be reprinted —
+ * at most `MAX_LABELS_PER_MARK` of them. An id that is another account's,
+ * hidden by the lock, of another year or does not exist is silently absent,
+ * so the sheet cannot be used to probe ids.
  *
- * A card whose recipient is not mailable, or whose envelope name cannot be
- * read, is listed in `skipped` instead of printing a broken label. A skipped
- * card (`Card.skipped`) is in neither list. Without the encryption key both
+ * A card whose recipient is not mailable, whose envelope name cannot be read
+ * or is blank, or whose lines cannot fit the label even at the smallest size
+ * is listed in `skipped`, with its reason, instead of printing a broken or
+ * clipped label. A skipped card (`Card.skipped`) is in neither list. Without the encryption key both
  * lists are empty — the page shows the operator message — and this never
  * throws for it. The size and font are filled in whatever else is empty.
  */
@@ -499,7 +545,9 @@ export async function getLabelSheet(
       skipped: false,
       recipient: cardRecipientPrivacyWhere(scope),
       // An empty `in` matches nothing, so an empty selection is an empty sheet.
-      ...(selection === "unprinted" ? { labelPrintedAt: null } : { id: { in: [...new Set(selection.cardIds)] } }),
+      ...(selection === "unprinted"
+        ? { labelPrintedAt: null }
+        : { id: { in: [...new Set(selection.cardIds)].slice(0, MAX_LABELS_PER_MARK) } }),
     },
     select: {
       id: true,
@@ -528,10 +576,22 @@ export async function getLabelSheet(
 
   for (const card of sorted) {
     const address = card.recipient.address;
-    if ("value" in card.envelopeName && address && mailableFor(card.recipient)) {
-      sheet.labels.push({ cardId: card.id, lines: labelLines(card.envelopeName.value, address, homeCountry) });
+    const skip = (reason: LabelSkipReason) =>
+      sheet.skipped.push({ cardId: card.id, envelopeName: card.envelopeName, reason });
+    if (!("value" in card.envelopeName)) {
+      skip("unreadable-name");
+    } else if (card.envelopeName.value.trim() === "") {
+      // A label whose first line is the street is worse than no label.
+      skip("no-name");
+    } else if (!address || !mailableFor(card.recipient)) {
+      skip("no-address");
     } else {
-      sheet.skipped.push({ cardId: card.id, envelopeName: card.envelopeName });
+      const lines = labelLines(card.envelopeName.value, address, homeCountry);
+      if (labelFontSizePt(lines, sheet.font, sheet.widthIn, sheet.heightIn).fits) {
+        sheet.labels.push({ cardId: card.id, lines });
+      } else {
+        skip("too-many-lines");
+      }
     }
   }
   return sheet;

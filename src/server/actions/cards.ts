@@ -4,6 +4,9 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import {
+  CARD_NAME_MAX,
+  CARD_POSTAL_MAX,
+  CARD_TEXT_MAX,
   CARD_YEAR_MIN,
   LABEL_FONTS,
   LABEL_MAX_IN,
@@ -63,9 +66,8 @@ const KEY_MISSING = "Card data can't be saved because the encryption key isn't c
 const REFUSED = "Please check what you entered and try again.";
 const REAUTH_NEEDED = "Enter your password again to continue.";
 
-const NAME_MAX = 191;
-const TEXT_MAX = 2000;
-const POSTAL_MAX = 32;
+/** A row id's column width. */
+const ID_MAX = 191;
 
 function refusal(reason: "not-found" | "key-missing" | "invalid"): ActionResult<never> {
   if (reason === "not-found") return fail(NOT_FOUND);
@@ -124,21 +126,21 @@ function ids(form: FormData, key: string): string[] {
 
 // --- schemas -----------------------------------------------------------------
 
-const id = z.string().min(1).max(NAME_MAX);
+const id = z.string().min(1).max(ID_MAX);
 const envelopeName = z
   .string({ message: "Enter the name for the envelope." })
   .min(1, "Enter the name for the envelope.")
-  .max(NAME_MAX, `Keep the envelope name to ${NAME_MAX} characters.`);
+  .max(CARD_NAME_MAX, `Keep the envelope name to ${CARD_NAME_MAX} characters.`);
 const greetingName = z
   .string({ message: "Enter the name for the greeting." })
   .min(1, "Enter the name for the greeting.")
-  .max(NAME_MAX, `Keep the greeting name to ${NAME_MAX} characters.`);
+  .max(CARD_NAME_MAX, `Keep the greeting name to ${CARD_NAME_MAX} characters.`);
 const longText = z
   .string({ message: "That isn't text." })
-  .max(TEXT_MAX, `Keep this to ${TEXT_MAX.toLocaleString("en-US")} characters.`);
+  .max(CARD_TEXT_MAX, `Keep this to ${CARD_TEXT_MAX.toLocaleString("en-US")} characters.`);
 const fromLine = z
   .string({ message: "That isn't text." })
-  .max(NAME_MAX, `Keep the from line to ${NAME_MAX} characters.`);
+  .max(CARD_NAME_MAX, `Keep the from line to ${CARD_NAME_MAX} characters.`);
 const people = z
   .array(id)
   .min(1, "Choose at least one person.")
@@ -196,7 +198,7 @@ const labelSize = z
   .max(LABEL_MAX_IN, `Enter a size from ${LABEL_MIN_IN} to ${LABEL_MAX_IN} inches.`);
 const addressPart = z
   .string({ message: "That isn't text." })
-  .max(NAME_MAX, `Keep this to ${NAME_MAX} characters.`);
+  .max(CARD_NAME_MAX, `Keep this to ${CARD_NAME_MAX} characters.`);
 
 const settingsSchema = z.object({
   cardFromLine: fromLine.optional(),
@@ -206,7 +208,7 @@ const settingsSchema = z.object({
   returnRegion: addressPart.optional(),
   returnPostalCode: z
     .string({ message: "That isn't text." })
-    .max(POSTAL_MAX, `Keep the postal code to ${POSTAL_MAX} characters.`)
+    .max(CARD_POSTAL_MAX, `Keep the postal code to ${CARD_POSTAL_MAX} characters.`)
     .optional(),
   returnCountry: addressPart.optional(),
   cardLabelWidthIn: labelSize.optional(),
@@ -454,6 +456,10 @@ export async function saveCardSettingsAction(form: FormData): Promise<ActionResu
   if (input.cardLabelFont !== undefined) data.cardLabelFont = input.cardLabelFont;
 
   if (Object.keys(data).length > 0) {
+    // `owner()` goes through `getUserContext`, which creates the account's
+    // preference row when it is missing, so in practice this is an update. The
+    // create branch is for an account without one all the same (the row
+    // removed in between), where a bare update would throw.
     await prisma.userPreference.upsert({
       where: { userId: ownerId },
       create: { userId: ownerId, ...data },
@@ -477,7 +483,7 @@ export async function confirmLabelAccessAction(form: FormData): Promise<ActionRe
   const confirmed = await confirmPasswordForOwner(ownerId, secret(form, "currentPassword"));
   if (!confirmed.ok) return confirmed.result;
 
-  await markReauthenticated();
+  await markReauthenticated(ownerId);
   refresh();
   return ok();
 }
@@ -491,10 +497,11 @@ export async function markLabelsPrintedAction(
   form: FormData,
 ): Promise<ActionResult<{ marked: number }>> {
   const { ownerId } = await owner();
-  const scope = await privacyScope();
   const now = new Date();
 
+  // The re-entry window first: without it, nothing else is read.
   if (!(await hasRecentReauth(now))) return fail(REAUTH_NEEDED);
+  const scope = await privacyScope();
 
   const parsed = markSchema.safeParse({ cardIds: ids(form, "cardIds") });
   if (!parsed.success) return invalid(parsed.error);

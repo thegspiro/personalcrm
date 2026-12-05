@@ -15,7 +15,7 @@ import {
   householdPrivacyWhere,
   type PrivacyScope,
 } from "@/server/privacy/where";
-import { isValidCardYear, suggestCardNames } from "@/lib/cards";
+import { CARD_NAME_MAX, isValidCardYear, suggestCardNames } from "@/lib/cards";
 
 type Tx = Prisma.TransactionClient;
 
@@ -84,6 +84,15 @@ function seal(ownerId: string, field: DataField, plaintext: string): string {
   return encryptField(plaintext, { ownerId, field });
 }
 
+/**
+ * A name that can be stored: not blank, and within the form's limit. A blank
+ * envelope name would print a label whose first line is the street; one past
+ * the limit is a suggestion for a very large card the form could never edit.
+ */
+function storableName(name: string): boolean {
+  return name !== "" && name.length <= CARD_NAME_MAX;
+}
+
 /** De-duplicated, first occurrence kept; null when the list is empty or too long. */
 function normalizeContactIds(ids: string[]): string[] | null {
   const unique = [...new Set(ids)];
@@ -115,6 +124,17 @@ async function visibleContacts(
   if (rows.length !== ids.length) return null;
   const byId = new Map(rows.map((r) => [r.id, r]));
   return ids.map((id) => byId.get(id)!);
+}
+
+/**
+ * A patched reference: undefined when absent or equal to what is stored, so
+ * the caller neither validates nor writes it; otherwise the new value, an
+ * empty string read as null (cleared).
+ */
+function changed(patched: string | null | undefined, stored: string | null): string | null | undefined {
+  if (patched === undefined) return undefined;
+  const value = patched || null;
+  return value === stored ? undefined : value;
 }
 
 /** The owner's active card type. */
@@ -187,7 +207,22 @@ async function insertRecipient(
   const suggested = suggestCardNames(members);
   const envelopeName = input.envelopeName?.trim() || suggested.envelopeName;
   const greetingName = input.greetingName?.trim() || suggested.greetingName;
+  if (!storableName(envelopeName) || !storableName(greetingName)) return INVALID;
   const notes = notesOrNull(input.notes);
+
+  // No address chosen: when everyone on the card has exactly one address
+  // between them, that is the one the card goes to. Two or more is a choice
+  // for the user, and none leaves the card unaddressed. The members are
+  // already resolved as the owner's and visible, so their addresses are too.
+  let addressId = input.addressId || null;
+  if (input.addressId === undefined) {
+    const addresses = await tx.address.findMany({
+      where: { contactId: { in: memberIds } },
+      select: { id: true },
+      take: 2,
+    });
+    if (addresses.length === 1) addressId = addresses[0].id;
+  }
 
   const row = await tx.cardRecipient.create({
     data: {
@@ -196,7 +231,7 @@ async function insertRecipient(
       greetingName: seal(ownerId, "cardRecipient.greetingName", greetingName),
       notes: notes === null ? null : seal(ownerId, "cardRecipient.notes", notes),
       cardTypeId: input.cardTypeId || null,
-      addressId: input.addressId || null,
+      addressId,
     },
     select: { id: true },
   });
@@ -206,7 +241,9 @@ async function insertRecipient(
 
 /**
  * Add someone, or several people, to the card list. Names left out (or blank)
- * are suggested from the members, in the order given.
+ * are suggested from the members, in the order given. With no `addressId`,
+ * a card whose members hold exactly one address between them is addressed to
+ * it; an explicit null leaves it unaddressed.
  */
 export async function createRecipient(
   ownerId: string,
@@ -232,6 +269,12 @@ export async function createRecipient(
  * re-suggest the names — those are the user's own once written. If the
  * mailing address belonged to someone no longer on the card it is cleared,
  * unless the same patch names a valid one.
+ *
+ * An `addressId` or `cardTypeId` equal to the stored one is "unchanged": not
+ * validated and not written. A form re-submits both with every save, so the
+ * old address of someone just taken off the card, or a usual type turned off
+ * since the page rendered, must not refuse the save. The address then goes
+ * through the same clear-if-orphaned rule as when the key is absent.
  */
 export async function updateRecipient(
   ownerId: string,
@@ -249,16 +292,21 @@ export async function updateRecipient(
   }
   const envelopeName = patch.envelopeName?.trim();
   const greetingName = patch.greetingName?.trim();
-  if (envelopeName === "" || greetingName === "") return INVALID;
+  if (envelopeName !== undefined && !storableName(envelopeName)) return INVALID;
+  if (greetingName !== undefined && !storableName(greetingName)) return INVALID;
   // Widened: an action may hand over a cleared field as null.
   const rawNotes: string | null | undefined = patch.notes;
 
   return transact(async (tx): Promise<CardResult<void>> => {
     const current = await tx.cardRecipient.findFirst({
       where: { id, ownerId, ...cardRecipientPrivacyWhere(scope) },
-      select: { id: true, addressId: true, members: { select: { contactId: true } } },
+      select: { id: true, addressId: true, cardTypeId: true, members: { select: { contactId: true } } },
     });
     if (!current) return NOT_FOUND;
+
+    // Undefined when absent or equal to what is stored: see the comment above.
+    const cardTypeId = changed(patch.cardTypeId, current.cardTypeId);
+    const addressId = changed(patch.addressId, current.addressId);
 
     let memberIds = current.members.map((m) => m.contactId);
     if (contactIds) {
@@ -268,18 +316,18 @@ export async function updateRecipient(
 
     const data: Prisma.CardRecipientUncheckedUpdateInput = {};
 
-    if (patch.cardTypeId !== undefined) {
-      if (patch.cardTypeId && !(await cardTypeAdmitted(tx, ownerId, patch.cardTypeId))) {
+    if (cardTypeId !== undefined) {
+      if (cardTypeId && !(await cardTypeAdmitted(tx, ownerId, cardTypeId))) {
         return NOT_FOUND;
       }
-      data.cardTypeId = patch.cardTypeId || null;
+      data.cardTypeId = cardTypeId;
     }
 
-    if (patch.addressId !== undefined) {
-      if (patch.addressId && !(await addressAdmitted(tx, ownerId, scope, patch.addressId, memberIds))) {
+    if (addressId !== undefined) {
+      if (addressId && !(await addressAdmitted(tx, ownerId, scope, addressId, memberIds))) {
         return NOT_FOUND;
       }
-      data.addressId = patch.addressId || null;
+      data.addressId = addressId;
     } else if (contactIds && current.addressId) {
       const stillOnCard = await tx.address.findFirst({
         where: { id: current.addressId, contactId: { in: memberIds } },
@@ -359,7 +407,9 @@ export async function removeMemberlessRecipients(
 
 /**
  * One card for a whole household: its members in the household's order, names
- * suggested from them. The address is left for the user to choose.
+ * suggested from them. Addressed like `createRecipient` with no address given:
+ * to the members' one address if they hold exactly one, otherwise left for the
+ * user to choose.
  */
 export async function addHouseholdAsRecipient(
   ownerId: string,
@@ -432,8 +482,10 @@ async function cardTypeLabel(
 /**
  * Open a year: create its season if absent, and one card for every active
  * recipient that has none in it yet, starting from the recipient's usual type
- * and a copy of that type's label. Running it again creates only what is
- * missing, so a recipient added mid-season can be brought in the same way.
+ * and a copy of that type's label. A usual type that has been turned off is
+ * not copied: the new card starts with no type, and the recipient keeps its
+ * own. Running it again creates only what is missing, so a recipient added
+ * mid-season can be brought in the same way.
  *
  * It takes no privacy scope, deliberately: a recipient the closed lock hides
  * still gets its card, because a row nobody can read without unlocking
@@ -459,18 +511,21 @@ export async function startSeason(
     });
     const recipients = await tx.cardRecipient.findMany({
       where: { ownerId, isActive: true, cards: { none: { seasonId: season.id } } },
-      select: { id: true, cardTypeId: true, cardType: { select: { label: true } } },
+      select: { id: true, cardType: { select: { id: true, label: true, isActive: true } } },
     });
     if (recipients.length === 0) return { ok: true, data: { seasonId: season.id, created: 0 } };
 
     const result = await tx.card.createMany({
-      data: recipients.map((r) => ({
-        ownerId,
-        seasonId: season.id,
-        recipientId: r.id,
-        cardTypeId: r.cardTypeId,
-        cardTypeLabel: r.cardType?.label ?? null,
-      })),
+      data: recipients.map((r) => {
+        const type = r.cardType?.isActive ? r.cardType : null;
+        return {
+          ownerId,
+          seasonId: season.id,
+          recipientId: r.id,
+          cardTypeId: type?.id ?? null,
+          cardTypeLabel: type?.label ?? null,
+        };
+      }),
       skipDuplicates: true,
     });
     return { ok: true, data: { seasonId: season.id, created: result.count } };
@@ -538,6 +593,10 @@ export async function saveSeasonMessage(
  * re-stamp the date or relabel the card after a rename — while the rest of the
  * patch is still saved.
  *
+ * A `cardTypeId` equal to the stored one is unchanged — not validated, not
+ * written — so a form re-submitting a type turned off since the page rendered
+ * does not refuse the rest of the save.
+ *
  * `printed` is the hand-set twin of `markLabelsPrinted`: `true` stamps
  * `labelPrintedAt` with `now` only when it is unset (never re-stamps), `false`
  * clears it. It needs no password re-entry: marking reveals no address.
@@ -567,14 +626,15 @@ export async function updateCard(
 
     const data: Prisma.CardUncheckedUpdateInput = {};
     let effectiveTypeId = current.cardTypeId;
+    const cardTypeId = changed(patch.cardTypeId, current.cardTypeId);
 
-    if (patch.cardTypeId !== undefined) {
-      if (patch.cardTypeId) {
-        const label = await cardTypeLabel(tx, ownerId, patch.cardTypeId, true);
+    if (cardTypeId !== undefined) {
+      if (cardTypeId) {
+        const label = await cardTypeLabel(tx, ownerId, cardTypeId, true);
         if (label === null) return NOT_FOUND;
-        data.cardTypeId = patch.cardTypeId;
+        data.cardTypeId = cardTypeId;
         data.cardTypeLabel = label;
-        effectiveTypeId = patch.cardTypeId;
+        effectiveTypeId = cardTypeId;
       } else {
         data.cardTypeId = null;
         data.cardTypeLabel = null;
@@ -624,8 +684,9 @@ export const MAX_LABELS_PER_MARK = 500;
  * Record that these cards' labels were printed. Only the caller's own cards
  * the lock lets them see are marked; an id that is another account's, hidden
  * or nonexistent is silently not counted and never refused, so neither the
- * answer nor the count can be used to probe ids. `marked` is the number of
- * cards actually stamped with `now`, a reprint included.
+ * answer nor the count can be used to probe ids. A skipped card is not
+ * marked, and one already printed keeps its first date: `marked` is the
+ * number of cards newly stamped with `now`.
  *
  * It touches no encrypted column, so it does not need the key. It does not
  * check the password re-entry window either: the action calling it does.
@@ -641,7 +702,13 @@ export async function markLabelsPrinted(
 
   return transact(async (tx): Promise<CardResult<{ marked: number }>> => {
     const result = await tx.card.updateMany({
-      where: { id: { in: ids }, ownerId, recipient: cardRecipientPrivacyWhere(scope) },
+      where: {
+        id: { in: ids },
+        ownerId,
+        skipped: false,
+        labelPrintedAt: null,
+        recipient: cardRecipientPrivacyWhere(scope),
+      },
       data: { labelPrintedAt: now },
     });
     return { ok: true, data: { marked: result.count } };

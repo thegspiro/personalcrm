@@ -87,9 +87,12 @@ describe.skipIf(!hasTestDatabase)("card recipient service", () => {
 
     const stored = await row(id);
     expect(stored.ownerId).toBe(ownerId);
-    expect(stored.envelopeName).not.toContain("Whitfield");
-    expect(stored.greetingName).not.toContain("Tom");
-    expect(stored.notes).not.toContain("spring");
+    for (const column of [stored.envelopeName, stored.greetingName, stored.notes]) {
+      expect(column?.startsWith("d1.")).toBe(true);
+    }
+    expect(stored.envelopeName).not.toContain("Tom and Ann Whitfield");
+    expect(stored.greetingName).not.toContain("Tom and Ann");
+    expect(stored.notes).not.toContain("Moved in spring");
     expect(read(stored.envelopeName, "envelopeName")).toEqual({ value: "Tom and Ann Whitfield" });
     expect(read(stored.greetingName, "greetingName")).toEqual({ value: "Tom and Ann" });
     expect(read(stored.notes, "notes")).toEqual({ value: "Moved in spring" });
@@ -314,11 +317,12 @@ describe.skipIf(!hasTestDatabase)("card recipient service", () => {
     const id = await create({ contactIds: [tom.id], notes: "Keep me" });
     const before = await row(id);
 
-    await updateRecipient(ownerId, UNLOCKED, id, { greetingName: "Tommy" });
+    await updateRecipient(ownerId, UNLOCKED, id, { greetingName: "Tommy and family" });
 
     const after = await row(id);
-    expect(read(after.greetingName, "greetingName")).toEqual({ value: "Tommy" });
-    expect(after.greetingName).not.toContain("Tommy");
+    expect(read(after.greetingName, "greetingName")).toEqual({ value: "Tommy and family" });
+    expect(after.greetingName.startsWith("d1.")).toBe(true);
+    expect(after.greetingName).not.toContain("Tommy and family");
     expect(after.envelopeName).toBe(before.envelopeName);
     expect(after.notes).toBe(before.notes);
   });
@@ -414,8 +418,10 @@ describe.skipIf(!hasTestDatabase)("card recipient service", () => {
   it("refuses an address on someone who would no longer be on the card", async () => {
     const tom = await person(ownerId, "Tom");
     const ann = await person(ownerId, "Ann");
-    const tomsHome = await address(tom.id);
+    // Added after the card, so it is not the card's address by default: the
+    // patch below names it as a change, which is validated.
     const id = await create({ contactIds: [tom.id] });
+    const tomsHome = await address(tom.id);
 
     const result = await updateRecipient(ownerId, UNLOCKED, id, { contactIds: [ann.id], addressId: tomsHome.id });
 
@@ -423,6 +429,54 @@ describe.skipIf(!hasTestDatabase)("card recipient service", () => {
     const after = await row(id);
     expect(after.members.map((m) => m.contactId)).toEqual([tom.id]);
     expect(after.addressId).toBeNull();
+  });
+
+  it("treats the stored address re-sent beside new members as unchanged, and clears it once its owner has left", async () => {
+    const tom = await person(ownerId, "Tom");
+    const ann = await person(ownerId, "Ann");
+    const tomsHome = await address(tom.id);
+    const id = await create({ contactIds: [tom.id, ann.id], addressId: tomsHome.id });
+
+    // What the edit form sends: the select still holds the old address.
+    const result = await updateRecipient(ownerId, UNLOCKED, id, { contactIds: [ann.id], addressId: tomsHome.id });
+
+    expect(result).toEqual({ ok: true, data: undefined });
+    const after = await row(id);
+    expect(after.members.map((m) => m.contactId)).toEqual([ann.id]);
+    expect(after.addressId).toBeNull();
+  });
+
+  it("keeps the stored address re-sent beside new members when its owner stays", async () => {
+    const tom = await person(ownerId, "Tom");
+    const ann = await person(ownerId, "Ann");
+    const tomsHome = await address(tom.id);
+    const id = await create({ contactIds: [tom.id], addressId: tomsHome.id });
+
+    expect(await updateRecipient(ownerId, UNLOCKED, id, { contactIds: [tom.id, ann.id], addressId: tomsHome.id })).toEqual({
+      ok: true,
+      data: undefined,
+    });
+    expect((await row(id)).addressId).toBe(tomsHome.id);
+  });
+
+  it("treats a usual type turned off since as unchanged when re-sent beside a note edit", async () => {
+    const tom = await person(ownerId, "Tom");
+    const type = await cardType(ownerId);
+    const id = await create({ contactIds: [tom.id], cardTypeId: type.id });
+    await prisma.taxonomyTerm.update({ where: { id: type.id }, data: { isActive: false } });
+
+    const result = await updateRecipient(ownerId, UNLOCKED, id, { cardTypeId: type.id, notes: "New note" });
+
+    expect(result).toEqual({ ok: true, data: undefined });
+    const after = await row(id);
+    expect(after.cardTypeId).toBe(type.id);
+    expect(read(after.notes, "notes")).toEqual({ value: "New note" });
+    // Choosing it afresh on another recipient is still refused.
+    const other = await create({ contactIds: [tom.id] });
+    expect(await updateRecipient(ownerId, UNLOCKED, other, { cardTypeId: type.id })).toEqual({
+      ok: false,
+      reason: "not-found",
+    });
   });
 
   it("refuses another account's card type on update and keeps the current one", async () => {
@@ -439,6 +493,89 @@ describe.skipIf(!hasTestDatabase)("card recipient service", () => {
 
     expect(await updateRecipient(ownerId, UNLOCKED, id, { cardTypeId: null })).toEqual({ ok: true, data: undefined });
     expect((await row(id)).cardTypeId).toBeNull();
+  });
+
+  it("refuses a name past the limit on create and on update, writing nothing", async () => {
+    const tom = await person(ownerId, "Tom");
+    const long = "x".repeat(192);
+
+    expect(await createRecipient(ownerId, UNLOCKED, { contactIds: [tom.id], envelopeName: long })).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(await createRecipient(ownerId, UNLOCKED, { contactIds: [tom.id], greetingName: long })).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(await prisma.cardRecipient.count()).toBe(0);
+
+    const id = await create({ contactIds: [tom.id], envelopeName: "x".repeat(191) });
+    const before = await row(id);
+    expect(await updateRecipient(ownerId, UNLOCKED, id, { envelopeName: long })).toEqual({ ok: false, reason: "invalid" });
+    expect(await updateRecipient(ownerId, UNLOCKED, id, { greetingName: long })).toEqual({ ok: false, reason: "invalid" });
+    const after = await row(id);
+    expect(after.envelopeName).toBe(before.envelopeName);
+    expect(after.greetingName).toBe(before.greetingName);
+  });
+
+  it("suggests a name within the limit for a card naming many people", async () => {
+    const people = await Promise.all(
+      Array.from({ length: MAX_RECIPIENT_MEMBERS }, (_, i) =>
+        person(ownerId, `Person${i}`, `Longsurname-Hyphenated${i}`),
+      ),
+    );
+
+    const id = await create({ contactIds: people.map((p) => p.id) });
+
+    const envelope = read((await row(id)).envelopeName, "envelopeName");
+    expect(envelope).toEqual({ value: expect.stringMatching(/^Person0, Person1, .* and Person11$/) });
+    if (envelope && "value" in envelope) expect(envelope.value.length).toBeLessThanOrEqual(191);
+  });
+
+  it("refuses a card whose names would be blank, rather than store one", async () => {
+    // A contact whose first name is only spaces suggests nothing.
+    const blank = await person(ownerId, "   ");
+
+    expect(await createRecipient(ownerId, UNLOCKED, { contactIds: [blank.id] })).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(await prisma.cardRecipient.count()).toBe(0);
+    // A name given for it is used.
+    expect((await createRecipient(ownerId, UNLOCKED, { contactIds: [blank.id], envelopeName: "The Neighbours", greetingName: "Neighbours" })).ok).toBe(true);
+  });
+
+  it("addresses a new card to the one address its members hold between them", async () => {
+    const tom = await person(ownerId, "Tom");
+    const ann = await person(ownerId, "Ann");
+    const tomsHome = await address(tom.id);
+
+    const id = await create({ contactIds: [tom.id, ann.id] });
+
+    expect((await row(id)).addressId).toBe(tomsHome.id);
+  });
+
+  it("leaves a new card unaddressed when its members hold two addresses, or none", async () => {
+    const tom = await person(ownerId, "Tom");
+    const ann = await person(ownerId, "Ann");
+    const bo = await person(ownerId, "Bo");
+    await address(tom.id);
+    await address(ann.id, "2 Oak Ave");
+
+    const two = await create({ contactIds: [tom.id, ann.id] });
+    const none = await create({ contactIds: [bo.id] });
+
+    expect((await row(two)).addressId).toBeNull();
+    expect((await row(none)).addressId).toBeNull();
+  });
+
+  it("does not default the address when the caller says none", async () => {
+    const tom = await person(ownerId, "Tom");
+    await address(tom.id);
+
+    const id = await create({ contactIds: [tom.id], addressId: null });
+
+    expect((await row(id)).addressId).toBeNull();
   });
 
   it("refuses an empty name in a patch as invalid", async () => {
@@ -518,10 +655,10 @@ describe.skipIf(!hasTestDatabase)("card recipient service", () => {
     return created.id;
   }
 
-  it("adds a household as one recipient, in household order, with suggested names and no address", async () => {
+  it("adds a household as one recipient, in household order, with suggested names and its one address", async () => {
     const ann = await person(ownerId, "Ann", "Whitfield");
     const tom = await person(ownerId, "Tom", "Whitfield");
-    await address(tom.id);
+    const tomsHome = await address(tom.id);
     const householdId = await household(ownerId, [tom.id, ann.id]);
 
     const result = await addHouseholdAsRecipient(ownerId, UNLOCKED, householdId);
@@ -531,8 +668,24 @@ describe.skipIf(!hasTestDatabase)("card recipient service", () => {
     const stored = await row(result.data.id);
     expect(stored.members.map((m) => m.contactId)).toEqual([tom.id, ann.id]);
     expect(read(stored.envelopeName, "envelopeName")).toEqual({ value: "Tom and Ann Whitfield" });
-    expect(stored.envelopeName).not.toContain("Whitfield");
-    expect(stored.addressId).toBeNull();
+    expect(stored.envelopeName.startsWith("d1.")).toBe(true);
+    expect(stored.envelopeName).not.toContain("Tom and Ann Whitfield");
+    // The one address anyone in the household has (it used to be left unset).
+    expect(stored.addressId).toBe(tomsHome.id);
+  });
+
+  it("leaves a household card unaddressed when its members hold two addresses", async () => {
+    const ann = await person(ownerId, "Ann", "Whitfield");
+    const tom = await person(ownerId, "Tom", "Whitfield");
+    await address(tom.id);
+    await address(ann.id, "2 Oak Ave");
+    const householdId = await household(ownerId, [tom.id, ann.id]);
+
+    const result = await addHouseholdAsRecipient(ownerId, UNLOCKED, householdId);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect((await row(result.data.id)).addressId).toBeNull();
   });
 
   it("refuses another account's household and a household the lock hides, as not-found", async () => {

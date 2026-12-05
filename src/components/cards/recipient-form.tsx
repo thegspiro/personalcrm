@@ -21,7 +21,7 @@ import {
 } from "@/server/actions/cards";
 import type { ActionResult } from "@/server/actions/helpers";
 import type { RecipientRow } from "@/server/queries/cards";
-import { UNREADABLE } from "@/lib/cards";
+import { CARD_NAME_MAX, CARD_TEXT_MAX, NO_CARD_TYPE_LABEL, UNREADABLE } from "@/lib/cards";
 import type { Readable } from "@/server/services/cards";
 
 /**
@@ -123,7 +123,7 @@ export function RecipientAddForm({
           id="cards-add-type"
           label="Usual card"
           terms={cardTypes}
-          placeholder="No card type"
+          placeholder={NO_CARD_TYPE_LABEL}
         />
         <div>
           <SubmitButton size="sm">Add to card list</SubmitButton>
@@ -214,12 +214,24 @@ function RecipientItem({
     recipient.cardTypeId !== null && !cardTypes.some((term) => term.id === recipient.cardTypeId);
   const formId = `recipient-${recipient.id}`;
 
+  // The query gives each address's text without its street (it is not behind
+  // the label page's password re-entry); only the person's name is added here.
   const addressOptions = recipient.members.flatMap((member) =>
-    member.addresses.map((address) => ({
-      id: address.id,
-      text: `${member.name}: ${[address.label, address.summary].filter(Boolean).join(" · ") || "Address"}`,
-    })),
+    member.addresses.map((address) => ({ id: address.id, text: `${member.name}: ${address.text}` })),
   );
+  // The picker offers only unarchived people (and, while unlocked, private
+  // ones). Someone already on the card who is archived would have no chip, so
+  // saving would carry an id nobody can see or remove; offer them by name.
+  const pickerContacts: PickerContact[] = [
+    ...recipient.members
+      .filter((member) => !contacts.some((contact) => contact.id === member.contactId))
+      .map((member) => ({
+        id: member.contactId,
+        firstName: member.isArchived ? `${member.name} (archived)` : member.name,
+        lastName: null,
+      })),
+    ...contacts,
+  ];
   // A pointer the options do not cover is still offered, so saving another
   // field cannot clear it by accident.
   if (recipient.addressId && !addressOptions.some((option) => option.id === recipient.addressId)) {
@@ -275,7 +287,7 @@ function RecipientItem({
 
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant={recipient.cardTypeLabel ? "default" : "muted"}>
-            {recipient.cardTypeLabel ?? "No card type"}
+            {recipient.cardTypeLabel ?? NO_CARD_TYPE_LABEL}
           </Badge>
           {recipient.mailable ? (
             <Badge variant="success">Address on file</Badge>
@@ -296,7 +308,7 @@ function RecipientItem({
                     id={`${formId}-envelope`}
                     name="envelopeName"
                     required
-                    maxLength={191}
+                    maxLength={CARD_NAME_MAX}
                     defaultValue={name}
                   />
                 </Field>
@@ -309,7 +321,7 @@ function RecipientItem({
                     id={`${formId}-greeting`}
                     name="greetingName"
                     required
-                    maxLength={191}
+                    maxLength={CARD_NAME_MAX}
                     defaultValue={greeting}
                   />
                 </Field>
@@ -335,7 +347,7 @@ function RecipientItem({
                   label="Usual card"
                   terms={cardTypes}
                   defaultValue={typeTurnedOff ? null : recipient.cardTypeId}
-                  placeholder="No card type"
+                  placeholder={NO_CARD_TYPE_LABEL}
                 />
               )}
               <Field
@@ -359,7 +371,13 @@ function RecipientItem({
               </Field>
               {notes !== null ? (
                 <Field label="Notes" htmlFor={`${formId}-notes`}>
-                  <Textarea id={`${formId}-notes`} name="notes" rows={2} maxLength={2000} defaultValue={notes} />
+                  <Textarea
+                    id={`${formId}-notes`}
+                    name="notes"
+                    rows={2}
+                    maxLength={CARD_TEXT_MAX}
+                    defaultValue={notes}
+                  />
                 </Field>
               ) : (
                 <UnreadableField label="Notes" />
@@ -368,7 +386,7 @@ function RecipientItem({
                 <ContactPicker
                   name="contactIds"
                   label="People on this card"
-                  contacts={contacts}
+                  contacts={pickerContacts}
                   defaultSelected={recipient.members.map((member) => member.contactId)}
                   required
                 />

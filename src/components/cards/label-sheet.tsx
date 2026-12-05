@@ -8,9 +8,17 @@ import { Icon } from "@/components/nav/icon";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SubmitButton } from "@/components/form/submit-button";
-import { LABEL_PADDING_IN, labelFontSizePt } from "@/lib/cards";
+import { LABEL_LINE_HEIGHT, LABEL_PADDING_IN, labelFontSizePt } from "@/lib/cards";
 import { markLabelsPrintedAction } from "@/server/actions/cards";
-import type { LabelSheet as LabelSheetData } from "@/server/queries/cards";
+import type { LabelSheet as LabelSheetData, LabelSkipReason } from "@/server/queries/cards";
+
+/** What the "Left out" list says for each reason the query gives. */
+const SKIP_TEXT: Record<LabelSkipReason, string> = {
+  "no-address": "No mailing address",
+  "unreadable-name": "Name can't be read with the current key",
+  "no-name": "No name for the envelope",
+  "too-many-lines": "Too many lines for this label size",
+};
 
 /**
  * A sheet of mailing labels: one `<section>` per label, sized in inches to
@@ -22,9 +30,11 @@ import type { LabelSheet as LabelSheetData } from "@/server/queries/cards";
  * style, never inline script), and printing waits for `document.fonts.ready`
  * so no label goes out in a fallback face while the real one is loading.
  *
- * Each label's type is sized by `labelFontSizePt` and then wraps, and the
- * section hides overflow, so one long name can never push onto a second page
- * and shift every label after it.
+ * Each label's type is sized by `labelFontSizePt` for its width and height
+ * and then wraps, and the section hides overflow, so one long name can never
+ * push onto a second page and shift every label after it. A label whose
+ * lines cannot fit even at the smallest size never reaches this list: the
+ * query leaves it out with a reason, rather than have it print clipped.
  */
 export function LabelSheet({ year, sheet }: { year: number; sheet: LabelSheetData }) {
   const { labels, skipped, widthIn, heightIn, font } = sheet;
@@ -43,15 +53,18 @@ export function LabelSheet({ year, sheet }: { year: number; sheet: LabelSheetDat
               {skipped.length === 1 ? "Left out: 1 card" : `Left out: ${skipped.length} cards`}
             </h3>
             <ul className="mt-1 grid gap-0.5 text-xs">
-              {/* The query leaves a card out for one of two reasons: a name
-                  it cannot read, or no mailing address. */}
-              {skipped.map((card) => (
-                <li key={card.cardId} className="truncate">
-                  {"value" in card.envelopeName
-                    ? `${card.envelopeName.value}: No mailing address`
-                    : `Name can't be read with the current key`}
-                </li>
-              ))}
+              {/* Each card with the reason the query gave; a name it cannot
+                  read, or a blank one, is not shown as a name. */}
+              {skipped.map((card) => {
+                const name = "value" in card.envelopeName ? card.envelopeName.value.trim() : "";
+                return (
+                  <li key={card.cardId} className="truncate">
+                    {name !== "" && card.reason !== "unreadable-name"
+                      ? `${name}: ${SKIP_TEXT[card.reason]}`
+                      : SKIP_TEXT[card.reason]}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ) : null}
@@ -86,7 +99,7 @@ export function LabelSheet({ year, sheet }: { year: number; sheet: LabelSheetDat
           <div className="label-print-sheet flex flex-col items-start gap-3">
             {labels.map((label) => {
               const [name = "", ...address] = label.lines;
-              const { namePt, addressPt } = labelFontSizePt(label.lines, font, widthIn);
+              const { namePt, addressPt } = labelFontSizePt(label.lines, font, widthIn, heightIn);
               return (
                 <section
                   key={label.cardId}
@@ -99,7 +112,7 @@ export function LabelSheet({ year, sheet }: { year: number; sheet: LabelSheetDat
                     overflow: "hidden",
                     breakAfter: "page",
                     breakInside: "avoid",
-                    lineHeight: 1.2,
+                    lineHeight: LABEL_LINE_HEIGHT,
                     overflowWrap: "anywhere",
                   }}
                 >

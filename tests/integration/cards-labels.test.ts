@@ -12,13 +12,16 @@ import { labelLines, type LabelAddress } from "@/lib/cards";
  * nonexistent — is silently absent from a sheet and silently not counted when
  * marking, so neither can be used to probe for ids.
  */
-const state = vi.hoisted(() => ({ token: null as string | null }));
+const state = vi.hoisted(() => ({ token: null as string | null, issued: null as string | null }));
 
 vi.mock("@/server/db/client", async () => ({ prisma: (await import("./db")).prisma }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({
     get: () => (state.token === null ? undefined : { value: state.token }),
-    set: () => {},
+    // Remembers the token a new session is issued, so a test can sign in with it.
+    set: (_name: string, value: string) => {
+      state.issued = value;
+    },
   }),
 }));
 
@@ -28,7 +31,7 @@ const { createRecipient, markLabelsPrinted, startSeason, updateCard, MAX_LABELS_
 const { getLabelSheet } = await import("@/server/queries/cards");
 const { encryptField } = await import("@/server/crypto/data-encryption");
 const { REAUTH_WINDOW_MS, hasRecentReauth, markReauthenticated } = await import("@/server/auth/recent-reauth");
-const { secureSessionsAfterPasswordChange } = await import("@/server/auth/session");
+const { createSession, secureSessionsAfterPasswordChange } = await import("@/server/auth/session");
 
 const LOCKED: PrivacyScope = { enabled: true, unlocked: false };
 const UNLOCKED: PrivacyScope = { enabled: true, unlocked: true };
@@ -51,6 +54,7 @@ describe.skipIf(!hasTestDatabase)("card labels", () => {
     savedKey = process.env.DATA_ENCRYPTION_KEY;
     process.env.DATA_ENCRYPTION_KEY = KEY_A;
     state.token = null;
+    state.issued = null;
     await reset();
     ownerId = (await createTestUser()).id;
     otherId = (await createTestUser()).id;
@@ -156,7 +160,7 @@ describe.skipIf(!hasTestDatabase)("card labels", () => {
     const result = await sheet();
     const byCard = new Map(result.labels.map((l) => [l.cardId, l.lines]));
     expect(byCard.get((await cardFor(domestic)).id)).toEqual(["Tom", "12 Oak St", "Falls Church, VA 22046"]);
-    expect(byCard.get((await cardFor(abroad)).id)).toEqual(["Ana", "12 Oak St", "Lisbon, 1100", "Portugal"]);
+    expect(byCard.get((await cardFor(abroad)).id)).toEqual(["Ana", "12 Oak St", "Lisbon 1100", "Portugal"]);
   });
 
   it("prints the country when the return address cannot be read", async () => {
@@ -178,7 +182,7 @@ describe.skipIf(!hasTestDatabase)("card labels", () => {
 
     const result = await sheet();
     expect(result.labels).toEqual([]);
-    expect(result.skipped).toEqual([{ cardId: card.id, envelopeName: { value: "Tom" } }]);
+    expect(result.skipped).toEqual([{ cardId: card.id, envelopeName: { value: "Tom" }, reason: "no-address" }]);
   });
 
   it("lists a recipient with no address, or no members left, in skipped", async () => {
@@ -196,6 +200,7 @@ describe.skipIf(!hasTestDatabase)("card labels", () => {
     expect(result.skipped.map((s) => s.cardId).sort()).toEqual(
       [(await cardFor(created.data.id)).id, (await cardFor(orphan)).id].sort(),
     );
+    expect(result.skipped.map((s) => s.reason)).toEqual(["no-address", "no-address"]);
   });
 
   it("lists a card whose envelope name cannot be read in skipped, as unreadable", async () => {
@@ -207,7 +212,46 @@ describe.skipIf(!hasTestDatabase)("card labels", () => {
 
     const result = await sheet();
     expect(result.labels).toEqual([]);
-    expect(result.skipped).toEqual([{ cardId: (await cardFor(recipientId)).id, envelopeName: { unreadable: true } }]);
+    expect(result.skipped).toEqual([
+      { cardId: (await cardFor(recipientId)).id, envelopeName: { unreadable: true }, reason: "unreadable-name" },
+    ]);
+  });
+
+  it("lists a card whose envelope name decrypts to blank in skipped, never printing the street as its name", async () => {
+    const tom = await person("Tom");
+    const recipientId = await addressed([tom], "Tom");
+    // The service refuses a blank name; this is a row written some other way.
+    await prisma.cardRecipient.update({
+      where: { id: recipientId },
+      data: { envelopeName: encryptField("   ", { ownerId, field: "cardRecipient.envelopeName" }) },
+    });
+    await start();
+
+    const result = await sheet();
+    expect(result.labels).toEqual([]);
+    expect(result.skipped).toEqual([
+      { cardId: (await cardFor(recipientId)).id, envelopeName: { value: "   " }, reason: "no-name" },
+    ]);
+  });
+
+  it("lists a label whose lines cannot fit its height even at 8pt in skipped, and prints the rest", async () => {
+    // A 3 × 1 inch label has 54pt of room inside its padding.
+    await prisma.userPreference.upsert({
+      where: { userId: ownerId },
+      create: { userId: ownerId, cardLabelHeightIn: "1.00" },
+      update: { cardLabelHeightIn: "1.00" },
+    });
+    const fits = await addressed([await person("Ann")], "Ann");
+    // About 120 characters: three rows at 8pt on a 3 inch label, plus four address lines.
+    const longName = "Bartholomew, Maximiliana, Konstantinos, Evangeline, Theodora and Leopold Papadopoulou-Hargreaves-Whitfield";
+    const tooTall = await addressed([await person("Bart")], longName, { line2: "Building C, Suite 1410", country: "Portugal" });
+    await start();
+
+    const result = await sheet();
+    expect(result.labels.map((l) => l.cardId)).toEqual([(await cardFor(fits)).id]);
+    expect(result.skipped).toEqual([
+      { cardId: (await cardFor(tooTall)).id, envelopeName: { value: longName }, reason: "too-many-lines" },
+    ]);
   });
 
   it("leaves skipped cards out of both lists", async () => {
@@ -383,11 +427,21 @@ describe.skipIf(!hasTestDatabase)("card labels", () => {
     const later = new Date(NOW.getTime() + 60_000);
     expect(await markLabelsPrinted(ownerId, UNLOCKED, [shownCard.id, hiddenCard.id], later)).toEqual({
       ok: true,
-      data: { marked: 2 },
+      data: { marked: 1 },
     });
-    // A reprint restamps.
-    expect((await cardFor(shown)).labelPrintedAt).toEqual(later);
+    // A reprint keeps the first date, and is not counted as newly marked.
+    expect((await cardFor(shown)).labelPrintedAt).toEqual(NOW);
     expect((await cardFor(hidden)).labelPrintedAt).toEqual(later);
+  });
+
+  it("does not mark a skipped card", async () => {
+    const recipientId = await addressed([await person("Tom")], "Tom");
+    await start();
+    const card = await cardFor(recipientId);
+    await prisma.card.update({ where: { id: card.id }, data: { skipped: true } });
+
+    expect(await markLabelsPrinted(ownerId, UNLOCKED, [card.id], NOW)).toEqual({ ok: true, data: { marked: 0 } });
+    expect((await cardFor(recipientId)).labelPrintedAt).toBeNull();
   });
 
   it("answers the same for ids it cannot see as for ids that do not exist", async () => {
@@ -463,7 +517,7 @@ describe.skipIf(!hasTestDatabase)("card labels", () => {
 
     it("marks only the current session", async () => {
       expect(await hasRecentReauth()).toBe(false);
-      await markReauthenticated();
+      await markReauthenticated(ownerId);
 
       expect(await reauthAt(currentId)).not.toBeNull();
       expect(await reauthAt(otherSessionId)).toBeNull();
@@ -474,7 +528,7 @@ describe.skipIf(!hasTestDatabase)("card labels", () => {
     });
 
     it("lapses at ten minutes", async () => {
-      await markReauthenticated();
+      await markReauthenticated(ownerId);
       const at = (await reauthAt(currentId))!;
       expect(await hasRecentReauth(new Date(at.getTime() + REAUTH_WINDOW_MS - 1000))).toBe(true);
       expect(await hasRecentReauth(new Date(at.getTime() + REAUTH_WINDOW_MS))).toBe(false);
@@ -482,11 +536,11 @@ describe.skipIf(!hasTestDatabase)("card labels", () => {
 
     it("is never fresh without a session, or on an expired one", async () => {
       state.token = null;
-      await markReauthenticated();
+      await markReauthenticated(ownerId);
       expect(await hasRecentReauth()).toBe(false);
 
       state.token = "no-such-session";
-      await markReauthenticated();
+      await markReauthenticated(ownerId);
       expect(await hasRecentReauth()).toBe(false);
 
       state.token = "current-token";
@@ -498,8 +552,26 @@ describe.skipIf(!hasTestDatabase)("card labels", () => {
       expect(await reauthAt(otherSessionId)).toBeNull();
     });
 
+    it("marks nothing when the session belongs to another account than the password checked", async () => {
+      await markReauthenticated(otherId);
+
+      expect(await reauthAt(currentId)).toBeNull();
+      expect(await hasRecentReauth()).toBe(false);
+    });
+
+    it("starts a new session with the window closed, whatever an older one had", async () => {
+      await markReauthenticated(ownerId);
+      expect(await hasRecentReauth()).toBe(true);
+
+      await createSession(ownerId);
+      expect(state.issued).not.toBeNull();
+      state.token = state.issued;
+
+      expect(await hasRecentReauth()).toBe(false);
+    });
+
     it("is cleared when a password change re-keys the session", async () => {
-      await markReauthenticated();
+      await markReauthenticated(ownerId);
       const apply = await secureSessionsAfterPasswordChange(ownerId);
       await apply();
 

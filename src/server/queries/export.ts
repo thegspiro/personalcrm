@@ -301,11 +301,13 @@ function exportCards(
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
       })),
-      seasons: rows.seasons.map((s) => ({ id: s.id, year: s.year })),
+      seasons: rows.seasons.map((s) => ({ id: s.id, year: s.year, createdAt: s.createdAt })),
       messages: rows.messages.map((m) => ({
+        id: m.id,
         seasonId: m.seasonId,
         cardTypeId: m.cardTypeId,
         ...opened("body", m.body, ownerId, "cardSeasonMessage.body"),
+        updatedAt: m.updatedAt,
       })),
       cards: rows.cards.map((c) => ({
         id: c.id,
@@ -318,6 +320,8 @@ function exportCards(
         labelPrintedAt: c.labelPrintedAt,
         sentAt: c.sentAt,
         skipped: c.skipped,
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
       })),
       settings: {
         ...opened("fromLine", storedFromLine, ownerId, "userPreference.cardFromLine"),

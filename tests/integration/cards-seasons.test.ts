@@ -145,6 +145,21 @@ describe.skipIf(!hasTestDatabase)("card seasons and the year view", () => {
     expect(await prisma.card.count({ where: { recipientId: late } })).toBe(1);
   });
 
+  it("gives a recipient whose usual type was turned off a card with no type, and keeps the recipient's", async () => {
+    const tom = await person("Tom");
+    const type = await holidays();
+    const recipientId = await recipient([tom.id], { cardTypeId: type.id });
+    await prisma.taxonomyTerm.update({ where: { id: type.id }, data: { isActive: false } });
+
+    await start();
+
+    const card = await cardFor(recipientId);
+    expect(card.cardTypeId).toBeNull();
+    expect(card.cardTypeLabel).toBeNull();
+    expect((await prisma.cardRecipient.findUniqueOrThrow({ where: { id: recipientId } })).cardTypeId).toBe(type.id);
+    expect((await view()).byType).toEqual([{ cardTypeId: null, label: NO_CARD_TYPE_LABEL, count: 1 }]);
+  });
+
   it("gives a recipient whose usual type was deleted a card with no type", async () => {
     const tom = await person("Tom");
     const type = await holidays();
@@ -348,7 +363,22 @@ describe.skipIf(!hasTestDatabase)("card seasons and the year view", () => {
     const result = await view();
     expect(result.cards.find((c) => c.recipientId === sentId)?.cardTypeLabel).toBe("Merry Christmas");
     expect(result.cards.find((c) => c.recipientId === unsentId)?.cardTypeLabel).toBe("Christmas Greetings");
-    expect(result.byType).toEqual([{ cardTypeId: xmas.id, label: "Christmas Greetings", count: 2 }]);
+    // The summary agrees with the rows: the sent card is counted under the
+    // label it went out with, the unsent one under the live label.
+    expect(result.byType).toEqual([
+      { cardTypeId: xmas.id, label: "Christmas Greetings", count: 1 },
+      { cardTypeId: xmas.id, label: "Merry Christmas", count: 1 },
+    ]);
+  });
+
+  it("counts sent cards under one entry when their saved label is the live one", async () => {
+    const xmas = await christmas();
+    const a = await recipient([(await person("A")).id], { cardTypeId: xmas.id });
+    await recipient([(await person("B")).id], { cardTypeId: xmas.id });
+    await start();
+    expect((await updateCard(ownerId, UNLOCKED, (await cardFor(a)).id, { sent: true }, NOW)).ok).toBe(true);
+
+    expect((await view()).byType).toEqual([{ cardTypeId: xmas.id, label: "Merry Christmas", count: 2 }]);
   });
 
   it("flags a card with an archived member", async () => {
@@ -524,6 +554,29 @@ describe.skipIf(!hasTestDatabase)("card seasons and the year view", () => {
     expect((await updateCard(ownerId, UNLOCKED, card.id, { cardTypeId: null }, NOW)).ok).toBe(true);
     after = await cardFor(id);
     expect([after.cardTypeId, after.cardTypeLabel]).toEqual([null, null]);
+  });
+
+  it("saves a note beside a re-sent card type that was turned off since, leaving the type as it was", async () => {
+    const xmas = await christmas();
+    const hol = await holidays();
+    const id = await recipient([(await person("Tom")).id], { cardTypeId: xmas.id });
+    await start();
+    const card = await cardFor(id);
+    await prisma.taxonomyTerm.update({ where: { id: xmas.id }, data: { isActive: false } });
+
+    const result = await updateCard(ownerId, UNLOCKED, card.id, { cardTypeId: xmas.id, personalNote: "Hello" }, NOW);
+
+    expect(result).toEqual({ ok: true, data: undefined });
+    const after = await cardFor(id);
+    expect([after.cardTypeId, after.cardTypeLabel]).toEqual([xmas.id, "Merry Christmas"]);
+    expect(readField(after.personalNote, { ownerId, field: "card.personalNote" })).toEqual({ value: "Hello" });
+
+    // Choosing it for a card that does not already carry it is still refused.
+    await updateCard(ownerId, UNLOCKED, card.id, { cardTypeId: hol.id }, NOW);
+    expect(await updateCard(ownerId, UNLOCKED, card.id, { cardTypeId: xmas.id }, NOW)).toEqual({
+      ok: false,
+      reason: "not-found",
+    });
   });
 
   it("stamps sentAt and refreshes the label when sent, and clears sentAt when unsent", async () => {
@@ -745,13 +798,62 @@ describe.skipIf(!hasTestDatabase)("card seasons and the year view", () => {
           {
             contactId: tom.id,
             name: "Tom Whitfield",
-            addresses: [{ id: home.id, label: "Home", summary: "12 Oak St, Falls Church" }],
+            isArchived: false,
+            addresses: [{ id: home.id, text: "Home · Falls Church, VA" }],
           },
-          { contactId: ann.id, name: "Ann Whitfield", addresses: [] },
+          { contactId: ann.id, name: "Ann Whitfield", isArchived: false, addresses: [] },
         ],
       },
     ]);
 
     expect(await listRecipients(ownerId, UNLOCKED)).toHaveLength(2);
+  });
+
+  it("names each address by label, city and region, never its street, postal code or second line", async () => {
+    const tom = await person("Tom", "Whitfield");
+    const street = "1200 Example Street Northwest";
+    await prisma.address.create({
+      data: { contactId: tom.id, label: "Home", line1: street, line2: "Unit 9B", city: "Falls Church", region: "VA", postalCode: "22046" },
+    });
+    await prisma.address.create({
+      data: { contactId: tom.id, label: "Work", line1: "77 Placeholder Boulevard", city: "Arlington", region: "VA", postalCode: "22201" },
+    });
+    await prisma.address.create({ data: { contactId: tom.id, line1: "5 Quiet Lane", postalCode: "20001" } });
+    await recipient([tom.id], { addressId: null });
+
+    const listed = await listRecipients(ownerId, UNLOCKED);
+    // "Address N" is by position; the order of the three is not under test.
+    const texts = listed[0].members[0].addresses.map((a) => a.text).sort();
+    expect(texts).toHaveLength(3);
+    expect(texts[0]).toMatch(/^Address [1-3]$/);
+    expect(texts.slice(1)).toEqual(["Home · Falls Church, VA", "Work · Arlington, VA"]);
+    const serialised = JSON.stringify(listed);
+    for (const hidden of ["1200 Example", "Placeholder", "Quiet Lane", "Unit 9B", "22046", "22201", "20001"]) {
+      expect(serialised).not.toContain(hidden);
+    }
+  });
+
+  it("adds the street's first twelve characters only where two options would read the same", async () => {
+    const tom = await person("Tom", "Whitfield");
+    const street = "1200 Example Street Northwest";
+    await prisma.address.create({
+      data: { contactId: tom.id, label: "Home", line1: street, city: "Falls Church", region: "VA", postalCode: "22046" },
+    });
+    await prisma.address.create({
+      data: { contactId: tom.id, label: "Home", line1: "77 Placeholder Boulevard", city: "Falls Church", region: "VA" },
+    });
+    await recipient([tom.id], { addressId: null });
+
+    const listed = await listRecipients(ownerId, UNLOCKED);
+    expect(listed[0].members[0].addresses.map((a) => a.text).sort()).toEqual([
+      "Home · Falls Church, VA · 1200 Example…",
+      "Home · Falls Church, VA · 77 Placehold…",
+    ]);
+    const serialised = JSON.stringify(listed);
+    expect(serialised).toContain("1200 Example…");
+    expect(serialised).not.toContain("1200 Example ");
+    expect(serialised).not.toContain("Example Street");
+    expect(serialised).not.toContain("Placeholder Boulevard");
+    expect(serialised).not.toContain("22046");
   });
 });

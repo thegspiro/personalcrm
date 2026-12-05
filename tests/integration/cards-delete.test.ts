@@ -156,8 +156,10 @@ describe.skipIf(!hasTestDatabase)("deleting a person on a holiday card", () => {
     const stranger = await person(otherId, "Stranger");
     const theirs = await recipient(otherId, [stranger.id]);
     await cardsFor(otherId, theirs);
-    // A recipient of theirs emptied by hand: only the delete path's own
-    // recipients are considered, so this one must survive the sweep.
+    // Another account's recipient left with no members survives the sweep.
+    // Two things keep it — the sweep is scoped to this owner, and to the
+    // recipients the deleted person was on — and this case does not tell
+    // which one did; it only shows that together they keep it.
     const emptied = await recipient(otherId, [stranger.id]);
     await prisma.cardRecipientMember.deleteMany({ where: { recipientId: emptied } });
 
