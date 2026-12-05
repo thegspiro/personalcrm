@@ -35,7 +35,6 @@ describe.skipIf(!hasTestDatabase)("card recipient privacy", () => {
         ownerId,
         envelopeName: "placeholder-envelope-public",
         greetingName: "placeholder-greeting-public",
-        members: { create: [{ ownerId, contactId: open.id, sortOrder: 0 }] },
       },
     });
     const mixed = await prisma.cardRecipient.create({
@@ -43,13 +42,14 @@ describe.skipIf(!hasTestDatabase)("card recipient privacy", () => {
         ownerId,
         envelopeName: "placeholder-envelope-mixed",
         greetingName: "placeholder-greeting-mixed",
-        members: {
-          create: [
-            { ownerId, contactId: open.id, sortOrder: 0 },
-            { ownerId, contactId: secret.id, sortOrder: 1 },
-          ],
-        },
       },
+    });
+    await prisma.cardRecipientMember.createMany({
+      data: [
+        { recipientId: publicOnly.id, ownerId, contactId: open.id, sortOrder: 0 },
+        { recipientId: mixed.id, ownerId, contactId: open.id, sortOrder: 0 },
+        { recipientId: mixed.id, ownerId, contactId: secret.id, sortOrder: 1 },
+      ],
     });
     publicOnlyId = publicOnly.id;
     mixedId = mixed.id;

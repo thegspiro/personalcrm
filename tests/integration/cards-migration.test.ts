@@ -27,15 +27,18 @@ describe.skipIf(!hasTestDatabase)("holiday card schema", () => {
   });
 
   async function recipientFor(ownerId: string, contactId: string, addressId?: string) {
-    return prisma.cardRecipient.create({
+    const recipient = await prisma.cardRecipient.create({
       data: {
         ownerId,
         envelopeName: SEALED,
         greetingName: SEALED,
         addressId: addressId ?? null,
-        members: { create: { ownerId, contactId } },
       },
     });
+    await prisma.cardRecipientMember.createMany({
+      data: [{ recipientId: recipient.id, ownerId, contactId, sortOrder: 0 }],
+    });
+    return recipient;
   }
 
   it("provisions exactly the three starting card types", async () => {
@@ -124,8 +127,10 @@ describe.skipIf(!hasTestDatabase)("holiday card schema", () => {
         envelopeName: SEALED,
         greetingName: SEALED,
         cardTypeId: type.id,
-        members: { create: { ownerId: user.id, contactId: contact.id } },
       },
+    });
+    await prisma.cardRecipientMember.createMany({
+      data: [{ recipientId: recipient.id, ownerId: user.id, contactId: contact.id, sortOrder: 0 }],
     });
     const season = await prisma.cardSeason.create({ data: { ownerId: user.id, year: 2026 } });
     const card = await prisma.card.create({

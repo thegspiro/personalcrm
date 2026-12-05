@@ -45,8 +45,10 @@ describe.skipIf(!hasTestDatabase)("merging two contacts", () => {
         envelopeName: "fixture-ciphertext",
         greetingName: "fixture-ciphertext",
         addressId,
-        members: { create: { ownerId, contactId } },
       },
+    });
+    await prisma.cardRecipientMember.createMany({
+      data: [{ recipientId: row.id, ownerId, contactId, sortOrder: 0 }],
     });
     return row.id;
   }
