@@ -58,8 +58,9 @@ ensure_secrets() {
     chmod 600 "${SECRETS_FILE}"
 }
 
-# Resolve DATABASE_URL, AUTH_SECRET and DATA_ENCRYPTION_KEY, then publish them to the rest of the
-# s6 supervision tree via the container environment directory.
+# Resolve DATABASE_URL, AUTH_SECRET and DATA_ENCRYPTION_KEY, then publish them
+# to the rest of the s6 supervision tree via the container environment
+# directory.
 export_runtime_env() {
     ensure_secrets
 
@@ -93,6 +94,13 @@ export_runtime_env() {
     if [[ -z "${DATA_ENCRYPTION_KEY:-}" ]]; then
         DATA_ENCRYPTION_KEY="$(read_secret dataEncryptionKey)"
         export DATA_ENCRYPTION_KEY
+    fi
+    # Refuse a short key here, at boot, rather than at first use: the card
+    # feature would otherwise just report itself unavailable. The value is never
+    # printed.
+    if [[ -n "${DATA_ENCRYPTION_KEY}" && ${#DATA_ENCRYPTION_KEY} -lt 32 ]]; then
+        echo "[env] DATA_ENCRYPTION_KEY is shorter than the 32-character minimum; set a longer one or leave it empty to have one generated" >&2
+        exit 1
     fi
 
     # Publish to the container environment directory as well, so `docker exec`
