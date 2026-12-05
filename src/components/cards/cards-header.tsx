@@ -76,6 +76,3 @@ export function CardsUnavailable() {
     />
   );
 }
-
-/** The text shown in place of a stored value that cannot be decrypted. */
-export const UNREADABLE = "Can't be read with the current key";

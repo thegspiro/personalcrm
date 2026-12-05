@@ -90,6 +90,7 @@ export function ContactHeader({
 }) {
   const router = useRouter();
   const [logging, setLogging] = React.useState(false);
+  const addingToCards = React.useRef(false);
 
   async function run(action: () => Promise<{ ok: boolean; error?: string }>, message: string) {
     const result = await action();
@@ -254,16 +255,25 @@ export function ContactHeader({
                 is closed "already added" could point at a hidden card. */}
             <DropdownMenuItem
               onSelect={() => {
+                // One recipient per tap: a second tap while the first is in
+                // flight would create a second card.
+                if (addingToCards.current) return;
+                addingToCards.current = true;
                 const form = new FormData();
                 form.set("contactIds", contact.id);
-                void createRecipientAction(form).then((result) => {
-                  if (!result.ok) {
-                    toast.error(result.error ?? "Could not add.");
-                    return;
-                  }
-                  toast.success("Added to your card list");
-                  router.push("/cards/recipients");
-                });
+                void createRecipientAction(form)
+                  .then((result) => {
+                    if (!result.ok) {
+                      const detail = Object.values(result.fieldErrors ?? {});
+                      toast.error(detail.length > 0 ? detail.join(" ") : (result.error ?? "Could not add."));
+                      return;
+                    }
+                    toast.success("Added to your card list");
+                    router.push("/cards/recipients");
+                  })
+                  .finally(() => {
+                    addingToCards.current = false;
+                  });
               }}
             >
               <Mail />

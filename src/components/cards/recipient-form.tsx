@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Icon } from "@/components/nav/icon";
 import { Badge } from "@/components/ui/badge";
@@ -19,8 +21,8 @@ import {
 } from "@/server/actions/cards";
 import type { ActionResult } from "@/server/actions/helpers";
 import type { RecipientRow } from "@/server/queries/cards";
+import { UNREADABLE } from "@/lib/cards";
 import type { Readable } from "@/server/services/cards";
-import { UNREADABLE } from "./cards-header";
 
 /**
  * The standing card list: adding people, grouping them onto one envelope, and
@@ -52,6 +54,7 @@ export function RecipientAddForm({
   cardTypes: TermOption[];
 }) {
   const run = useAction();
+  const router = useRouter();
   const [selected, setSelected] = React.useState<string[]>([]);
   const [each, setEach] = React.useState(false);
 
@@ -63,15 +66,27 @@ export function RecipientAddForm({
       return;
     }
     // A card each: one create per person, stopping at the first refusal.
-    await run(async (): Promise<ActionResult<unknown>> => {
-      for (const id of ids) {
-        const one = formOf({ contactIds: id });
-        if (typeof cardTypeId === "string") one.set("cardTypeId", cardTypeId);
-        const result = await createRecipientAction(one);
-        if (!result.ok) return result;
+    let added = 0;
+    let refusal: ActionResult<unknown> | null = null;
+    for (const id of ids) {
+      const one = formOf({ contactIds: id });
+      if (typeof cardTypeId === "string") one.set("cardTypeId", cardTypeId);
+      const result = await createRecipientAction(one);
+      if (!result.ok) {
+        refusal = result;
+        break;
       }
-      return { ok: true };
-    }, `Added ${ids.length} cards to your card list`);
+      added += 1;
+    }
+    if (!refusal) {
+      await run(async () => ({ ok: true }), `Added ${added} cards to your card list`);
+      return;
+    }
+    // Those already added stay added: say how many, and show them.
+    const detail = Object.values(refusal.fieldErrors ?? {});
+    const why = detail.length > 0 ? detail.join(" ") : (refusal.error ?? "Something went wrong.");
+    toast.error(added > 0 ? `Added ${added} of ${ids.length}, then stopped: ${why}` : why);
+    if (added > 0) router.refresh();
   }
 
   return (
@@ -186,11 +201,17 @@ function RecipientItem({
   const edit = useEditAction();
   const [editing, setEditing] = React.useState(false);
   const [changingPeople, setChangingPeople] = React.useState(false);
+  const [changingType, setChangingType] = React.useState(false);
 
   const name = readable(recipient.envelopeName);
   const greeting = readable(recipient.greetingName);
   const notes = readable(recipient.notes);
   const label = name ?? "this card";
+  // The choices are active types only. A usual type turned off since would
+  // match none of them, the select would open on "No card type", and saving
+  // the notes would clear it; so its key is sent only once asked to change.
+  const typeTurnedOff =
+    recipient.cardTypeId !== null && !cardTypes.some((term) => term.id === recipient.cardTypeId);
   const formId = `recipient-${recipient.id}`;
 
   const addressOptions = recipient.members.flatMap((member) =>
@@ -245,6 +266,7 @@ function RecipientItem({
             onClick={() => {
               setEditing((open) => !open);
               setChangingPeople(false);
+              setChangingType(false);
             }}
           >
             <Icon name={editing ? "X" : "Pencil"} className="size-3.5" />
@@ -294,14 +316,28 @@ function RecipientItem({
               ) : (
                 <UnreadableField label="Greeting name" />
               )}
-              <TermSelect
-                name="cardTypeId"
-                id={`${formId}-type`}
-                label="Usual card"
-                terms={cardTypes}
-                defaultValue={recipient.cardTypeId}
-                placeholder="No card type"
-              />
+              {typeTurnedOff && !changingType ? (
+                <div className="grid gap-1.5">
+                  <Label>Usual card</Label>
+                  <p className="text-sm text-muted-foreground">
+                    {recipient.cardTypeLabel ?? "A card type"} (turned off)
+                  </p>
+                  <div>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setChangingType(true)}>
+                      Choose another card
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <TermSelect
+                  name="cardTypeId"
+                  id={`${formId}-type`}
+                  label="Usual card"
+                  terms={cardTypes}
+                  defaultValue={typeTurnedOff ? null : recipient.cardTypeId}
+                  placeholder="No card type"
+                />
+              )}
               <Field
                 label="Mailing address"
                 htmlFor={`${formId}-address`}

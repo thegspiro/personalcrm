@@ -19,10 +19,15 @@ export const metadata: Metadata = { title: "Labels" };
 // opts into the offline cache.
 export const dynamic = "force-dynamic";
 
-/** `?cards=id,id`, de-duplicated and capped; absent or empty means every unprinted card. */
+/**
+ * `?cards=id,id` (or the parameter repeated), de-duplicated and capped; absent
+ * or empty means every unprinted card. A repeated parameter is a selection
+ * too, never a silent fall back to the whole run.
+ */
 function selectionFrom(raw: string | string[] | undefined): "unprinted" | { cardIds: string[] } {
-  if (typeof raw !== "string") return "unprinted";
-  const ids = [...new Set(raw.split(",").map((id) => id.trim()).filter(Boolean))].slice(
+  if (raw === undefined) return "unprinted";
+  const joined = Array.isArray(raw) ? raw.join(",") : raw;
+  const ids = [...new Set(joined.split(",").map((id) => id.trim()).filter(Boolean))].slice(
     0,
     MAX_LABELS_PER_MARK,
   );

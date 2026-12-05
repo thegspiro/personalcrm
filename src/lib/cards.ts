@@ -83,6 +83,9 @@ export function lifeEventWindowStart(now: Date, timezone: string): Date {
   return plainDateToDb(clampPlainDate({ ...today, year: today.year - 1 }));
 }
 
+/** Shown in place of a stored value that cannot be decrypted with the current key. */
+export const UNREADABLE = "Can't be read with the current key";
+
 export const LABEL_MIN_IN = 1;
 export const LABEL_MAX_IN = 8.5;
 export const CARD_YEAR_MIN = 1990;

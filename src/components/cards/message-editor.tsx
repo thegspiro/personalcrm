@@ -7,8 +7,8 @@ import { Field, Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/form/submit-button";
 import { useAction } from "@/components/form/use-action";
 import { saveSeasonMessageAction } from "@/server/actions/cards";
+import { UNREADABLE } from "@/lib/cards";
 import type { Readable } from "@/server/services/cards";
-import { UNREADABLE } from "./cards-header";
 
 /**
  * The standard message for one card type in one year, with last year's beside

@@ -29,6 +29,19 @@ function lifeEventText(event: CardRowData["lifeEvents"][number]): string {
   return `${event.title} (${when})`;
 }
 
+/**
+ * Status chips, by `?filter=`. A skipped card is out of this year's run, so it
+ * appears only under Skipped, never as still to send, print or address.
+ */
+const STATUS_FILTERS = {
+  missing: { label: "Missing address", matches: (c: CardRowData) => !c.skipped && !c.mailable },
+  unsent: { label: "Not sent", matches: (c: CardRowData) => !c.skipped && c.sentAt === null },
+  sent: { label: "Sent", matches: (c: CardRowData) => c.sentAt !== null },
+  unprinted: { label: "Label not printed", matches: (c: CardRowData) => !c.skipped && c.labelPrintedAt === null },
+  skipped: { label: "Skipped", matches: (c: CardRowData) => c.skipped },
+} as const;
+type StatusFilter = keyof typeof STATUS_FILTERS;
+
 function toItem(card: CardRowData): CardRowItem {
   return {
     id: card.id,
@@ -76,9 +89,12 @@ export default async function CardsPage({
   // Filters narrow rows the query already filtered for the lock; nothing here
   // counts anything the summary does not already show.
   const typeFilter = typeof params.type === "string" ? params.type : null;
-  const missingOnly = params.filter === "missing";
+  const statusFilter =
+    typeof params.filter === "string" && Object.hasOwn(STATUS_FILTERS, params.filter)
+      ? (params.filter as StatusFilter)
+      : null;
   const shown = view.cards.filter((card) => {
-    if (missingOnly) return !card.mailable && !card.skipped;
+    if (statusFilter) return STATUS_FILTERS[statusFilter].matches(card);
     if (typeFilter === "none") return card.cardTypeId === null;
     if (typeFilter) return card.cardTypeId === typeFilter;
     return true;
@@ -86,13 +102,17 @@ export default async function CardsPage({
 
   const base = `/cards?year=${year}`;
   const chips = [
-    { href: base, label: "All", active: !typeFilter && !missingOnly },
+    { href: base, label: "All", active: !typeFilter && !statusFilter },
     ...view.byType.map((type) => ({
       href: `${base}&type=${type.cardTypeId ?? "none"}`,
       label: type.label,
       active: typeFilter === (type.cardTypeId ?? "none"),
     })),
-    { href: `${base}&filter=missing`, label: "Missing address", active: missingOnly },
+    ...(Object.keys(STATUS_FILTERS) as StatusFilter[]).map((key) => ({
+      href: `${base}&filter=${key}`,
+      label: STATUS_FILTERS[key].label,
+      active: statusFilter === key,
+    })),
   ];
 
   const switcher = (

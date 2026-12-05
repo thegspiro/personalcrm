@@ -4,10 +4,9 @@ import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/label";
 import { SubmitButton } from "@/components/form/submit-button";
 import { useAction } from "@/components/form/use-action";
-import { LABEL_FONTS, LABEL_MAX_IN, LABEL_MIN_IN, type LabelFont } from "@/lib/cards";
+import { LABEL_FONTS, LABEL_MAX_IN, LABEL_MIN_IN, UNREADABLE, type LabelFont } from "@/lib/cards";
 import { saveCardSettingsAction } from "@/server/actions/cards";
 import type { CardSettings } from "@/server/queries/cards";
-import { UNREADABLE } from "./cards-header";
 
 /**
  * The from line, return address and label setup.

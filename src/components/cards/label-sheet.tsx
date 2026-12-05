@@ -11,7 +11,6 @@ import { SubmitButton } from "@/components/form/submit-button";
 import { LABEL_PADDING_IN, labelFontSizePt } from "@/lib/cards";
 import { markLabelsPrintedAction } from "@/server/actions/cards";
 import type { LabelSheet as LabelSheetData } from "@/server/queries/cards";
-import { UNREADABLE } from "./cards-header";
 
 /**
  * A sheet of mailing labels: one `<section>` per label, sized in inches to
@@ -41,14 +40,16 @@ export function LabelSheet({ year, sheet }: { year: number; sheet: LabelSheetDat
             className="rounded-lg bg-[color-mix(in_oklab,var(--warning)_20%,transparent)] px-3 py-2.5 text-[var(--warning-11)]"
           >
             <h3 id="labels-skipped-heading" className="text-sm font-medium">
-              {skipped.length === 1
-                ? "1 card is left out: no mailing address"
-                : `${skipped.length} cards are left out: no mailing address`}
+              {skipped.length === 1 ? "Left out: 1 card" : `Left out: ${skipped.length} cards`}
             </h3>
             <ul className="mt-1 grid gap-0.5 text-xs">
+              {/* The query leaves a card out for one of two reasons: a name
+                  it cannot read, or no mailing address. */}
               {skipped.map((card) => (
                 <li key={card.cardId} className="truncate">
-                  {"value" in card.envelopeName ? card.envelopeName.value : UNREADABLE}
+                  {"value" in card.envelopeName
+                    ? `${card.envelopeName.value}: No mailing address`
+                    : `Name can't be read with the current key`}
                 </li>
               ))}
             </ul>

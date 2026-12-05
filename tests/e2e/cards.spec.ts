@@ -25,7 +25,8 @@ const MESSAGE = () => `Wishing you a bright season, from ${project()} ${STAMP}`;
 const NOTE = () => `So good to see you this summer ${STAMP}`;
 
 /** Sixty characters, and four address lines below it. */
-const LONG_NAME = "Dr. Konstantinos Papadimitriou-Hargreaves and Family Members";
+const LONG_NAME =
+  "Dr. Konstantinos Papadimitriou-Hargreaves and Family Members";
 const NON_LATIN_NAME = "Ελένη Παπαδοπούλου and Nguyễn Thị Hương";
 
 /** The radio title in card settings, and the face its name line loads. */
@@ -40,16 +41,26 @@ let YEAR = 0;
 
 async function addAddress(
   page: Page,
-  address: { line1: string; line2?: string; city: string; region?: string; postalCode?: string; country?: string },
+  address: {
+    line1: string;
+    line2?: string;
+    city: string;
+    region?: string;
+    postalCode?: string;
+    country?: string;
+  },
 ) {
   const section = page.locator("section").filter({ hasText: "Where they are" });
   await section.getByRole("button", { name: "Add an address" }).click();
   await section.getByLabel("Address", { exact: true }).fill(address.line1);
-  if (address.line2) await section.getByLabel("Line 2 (optional)").fill(address.line2);
+  if (address.line2)
+    await section.getByLabel("Line 2 (optional)").fill(address.line2);
   await section.getByLabel("City").fill(address.city);
   if (address.region) await section.getByLabel("State").fill(address.region);
-  if (address.postalCode) await section.getByLabel("Postal code").fill(address.postalCode);
-  if (address.country) await section.getByLabel("Country").fill(address.country);
+  if (address.postalCode)
+    await section.getByLabel("Postal code").fill(address.postalCode);
+  if (address.country)
+    await section.getByLabel("Country").fill(address.country);
   await section.getByRole("button", { name: "Add", exact: true }).click();
   await expect(section.getByText(address.line1)).toBeVisible();
 }
@@ -82,21 +93,30 @@ async function editRecipient(
   await page.goto("/cards/recipients");
   const row = recipient(page, person);
   await row.getByRole("button", { name: /^Edit / }).click();
-  if (changes.envelopeName) await row.getByLabel("Envelope name").fill(changes.envelopeName);
-  if (changes.cardType) await row.getByLabel("Usual card").selectOption({ label: changes.cardType });
+  if (changes.envelopeName)
+    await row.getByLabel("Envelope name").fill(changes.envelopeName);
+  if (changes.cardType)
+    await row
+      .getByLabel("Usual card")
+      .selectOption({ label: changes.cardType });
   // The first real option: the one address this person has.
   await row.getByLabel("Mailing address").selectOption({ index: 1 });
   await row.getByRole("button", { name: "Save", exact: true }).click();
   await expect(row.getByText("Address on file")).toBeVisible();
   if (changes.envelopeName) {
-    await expect(row.getByRole("heading", { name: changes.envelopeName, exact: true })).toBeVisible();
+    await expect(
+      row.getByRole("heading", { name: changes.envelopeName, exact: true }),
+    ).toBeVisible();
   }
 }
 
 /** The year the card pages default to, read off the heading rather than the test's clock. */
 async function currentYear(page: Page): Promise<number> {
   await page.goto("/cards");
-  const heading = page.getByRole("heading", { name: /^Holiday cards \d{4}$/, level: 2 });
+  const heading = page.getByRole("heading", {
+    name: /^Holiday cards \d{4}$/,
+    level: 2,
+  });
   await expect(heading).toBeVisible();
   return Number((await heading.textContent())!.match(/\d{4}/)![0]);
 }
@@ -104,13 +124,20 @@ async function currentYear(page: Page): Promise<number> {
 /** Start the year, or bring in recipients added since; either way, wait for the confirmation. */
 async function startYear(page: Page) {
   await page.goto(`/cards?year=${YEAR}`);
-  await page.getByRole("button", { name: new RegExp(`^(Start|Add new recipients to) ${YEAR}$`) }).click();
+  await page
+    .getByRole("button", {
+      name: new RegExp(`^(Start|Add new recipients to) ${YEAR}$`),
+    })
+    .click();
   await expect(page.getByText(`Cards are ready for ${YEAR}.`)).toBeVisible();
 }
 
 /** The summary's count for one card type, 0 while the type has no cards this year. */
 async function typeCount(page: Page, label: string): Promise<number> {
-  const item = page.getByRole("list", { name: "Cards by type" }).getByRole("listitem").filter({ hasText: label });
+  const item = page
+    .getByRole("list", { name: "Cards by type" })
+    .getByRole("listitem")
+    .filter({ hasText: label });
   if ((await item.count()) === 0) return 0;
   return Number((await item.textContent())!.match(/(\d+)\s*$/)![1]);
 }
@@ -123,7 +150,9 @@ async function stat(page: Page, label: string): Promise<number> {
 
 /** On the label page: enter the password if the re-entry window is not open. */
 async function passLabelGate(page: Page) {
-  await expect(page.getByRole("heading", { name: `Labels for ${YEAR}`, level: 2 })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: `Labels for ${YEAR}`, level: 2 }),
+  ).toBeVisible();
   const gate = page.getByRole("button", { name: "Show labels" });
   if (await gate.isVisible()) {
     await page.getByLabel("Password").fill(ACCOUNT.password);
@@ -133,17 +162,27 @@ async function passLabelGate(page: Page) {
 }
 
 /** Open one card's label from the year view, through its own Print label link. */
-async function openOneLabel(page: Page, envelopeName: string): Promise<Locator> {
+async function openOneLabel(
+  page: Page,
+  envelopeName: string,
+): Promise<Locator> {
   await page.goto(`/cards?year=${YEAR}`);
   // Every project prints a card with this same name. Cards sharing a name
   // keep the order their recipients were added, so this project's is last.
   await page
-    .getByRole("link", { name: new RegExp(`^(Print|Reprint) label for ${escapeRegExp(envelopeName)}$`) })
+    .getByRole("link", {
+      name: new RegExp(
+        `^(Print|Reprint) label for ${escapeRegExp(envelopeName)}$`,
+      ),
+    })
     .last()
     .click();
   await page.waitForURL(/\/labels\?cards=/);
   await passLabelGate(page);
-  const label = page.getByRole("region", { name: `Label for ${envelopeName}`, exact: true });
+  const label = page.getByRole("region", {
+    name: `Label for ${envelopeName}`,
+    exact: true,
+  });
   await expect(label).toBeVisible();
   return label;
 }
@@ -154,25 +193,72 @@ async function markPrinted(page: Page) {
   await page.waitForURL(new RegExp(`/cards\\?year=${YEAR}$`));
 }
 
+/** Choose a label font in card settings and save it. */
+async function chooseFont(page: Page, title: string) {
+  await page.goto("/cards/settings");
+  await page.getByRole("radio", { name: title, exact: true }).check();
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+}
+
+/**
+ * Whether a face of this family and weight has actually loaded. Not
+ * `document.fonts.check()`, which also answers true when no declared face
+ * matches at all.
+ */
+async function faceLoaded(
+  page: Page,
+  family: string,
+  weight: number,
+): Promise<boolean> {
+  return page.evaluate(
+    async ([wanted, w]) => {
+      await document.fonts.ready;
+      return [...document.fonts].some(
+        (face) =>
+          face.family.replace(/^["']|["']$/g, "") === wanted &&
+          face.weight === String(w) &&
+          face.status === "loaded",
+      );
+    },
+    [family, weight] as const,
+  );
+}
+
 async function fitsOnOneLabel(label: Locator): Promise<boolean> {
-  return label.evaluate((el) => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth);
+  return label.evaluate(
+    (el) =>
+      el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth,
+  );
 }
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-test("people with addresses go on the card list, from a profile and from the picker", async ({ page }) => {
+test("people with addresses go on the card list, from a profile and from the picker", async ({
+  page,
+}) => {
   await ensureSignedIn(page);
   YEAR = await currentYear(page);
 
   const one = await createContact(page, ONE());
-  await addAddress(page, { line1: STREET_ONE(), city: "Falls Church", region: "VA", postalCode: "22046" });
+  await addAddress(page, {
+    line1: STREET_ONE(),
+    city: "Falls Church",
+    region: "VA",
+    postalCode: "22046",
+  });
   await addToCardListFromProfile(page, one);
   await expect(recipient(page, ONE())).toBeVisible();
 
   await createContact(page, TWO());
-  await addAddress(page, { line1: STREET_TWO(), city: "Arlington", region: "VA", postalCode: "22201" });
+  await addAddress(page, {
+    line1: STREET_TWO(),
+    city: "Arlington",
+    region: "VA",
+    postalCode: "22201",
+  });
 
   await page.goto("/cards/recipients");
   const add = page.getByRole("region", { name: "Add people" });
@@ -187,7 +273,9 @@ test("people with addresses go on the card list, from a profile and from the pic
   await editRecipient(page, TWO(), {});
 });
 
-test("starting the year gives each a card and counts them by type", async ({ page }) => {
+test("starting the year gives each a card and counts them by type", async ({
+  page,
+}) => {
   await ensureSignedIn(page);
   await page.goto(`/cards?year=${YEAR}`);
   const before = await typeCount(page, TYPE);
@@ -197,15 +285,21 @@ test("starting the year gives each a card and counts them by type", async ({ pag
   await expect.poll(() => typeCount(page, TYPE)).toBe(before + 2);
   await expect(page.getByText(/^\d+ on list$/)).toBeVisible();
   const cards = page.getByRole("list", { name: "Cards", exact: true });
-  await expect(cards.getByRole("article", { name: ONE(), exact: true })).toBeVisible();
-  await expect(cards.getByRole("article", { name: TWO(), exact: true })).toBeVisible();
+  await expect(
+    cards.getByRole("article", { name: ONE(), exact: true }),
+  ).toBeVisible();
+  await expect(
+    cards.getByRole("article", { name: TWO(), exact: true }),
+  ).toBeVisible();
 
   // Running it again creates nothing twice.
   await startYear(page);
   await expect.poll(() => typeCount(page, TYPE)).toBe(before + 2);
 });
 
-test("a standard message and a personal note survive a reload", async ({ page }) => {
+test("a standard message and a personal note survive a reload", async ({
+  page,
+}) => {
   await ensureSignedIn(page);
 
   await page.goto(`/cards/messages?year=${YEAR}`);
@@ -214,7 +308,9 @@ test("a standard message and a personal note survive a reload", async ({ page })
   await editor.getByRole("button", { name: "Save message" }).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(editor.getByLabel(`${TYPE} message for ${YEAR}`)).toHaveValue(MESSAGE());
+  await expect(editor.getByLabel(`${TYPE} message for ${YEAR}`)).toHaveValue(
+    MESSAGE(),
+  );
 
   await page.goto(`/cards?year=${YEAR}`);
   const card = page.getByRole("article", { name: ONE(), exact: true });
@@ -222,12 +318,16 @@ test("a standard message and a personal note survive a reload", async ({ page })
   await card.getByRole("button", { name: "Save note" }).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("article", { name: ONE(), exact: true }).getByLabel("Personal note")).toHaveValue(
-    NOTE(),
-  );
+  await expect(
+    page
+      .getByRole("article", { name: ONE(), exact: true })
+      .getByLabel("Personal note"),
+  ).toHaveValue(NOTE());
 });
 
-test("the label page asks for the password first, is never cached, and marks labels printed", async ({ page }) => {
+test("the label page asks for the password first, is never cached, and marks labels printed", async ({
+  page,
+}) => {
   await ensureSignedIn(page);
   await page.goto(`/cards?year=${YEAR}`);
   const printedBefore = await stat(page, "Labels printed");
@@ -238,7 +338,9 @@ test("the label page asks for the password first, is never cached, and marks lab
   // Only the password form: no label, and no address anywhere in the
   // document, the serialised payload included.
   await expect(page.getByLabel("Password")).toBeVisible();
-  await expect(page.getByRole("region", { name: /^Label for / })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: /^Label for / })).toHaveCount(
+    0,
+  );
   const gated = await page.content();
   expect(gated).not.toContain(STREET_ONE());
   expect(gated).not.toContain(STREET_TWO());
@@ -246,8 +348,14 @@ test("the label page asks for the password first, is never cached, and marks lab
   await page.getByLabel("Password").fill(ACCOUNT.password);
   await page.getByRole("button", { name: "Show labels" }).click();
 
-  const one = page.getByRole("region", { name: `Label for ${ONE()}`, exact: true });
-  const two = page.getByRole("region", { name: `Label for ${TWO()}`, exact: true });
+  const one = page.getByRole("region", {
+    name: `Label for ${ONE()}`,
+    exact: true,
+  });
+  const two = page.getByRole("region", {
+    name: `Label for ${TWO()}`,
+    exact: true,
+  });
   await expect(one).toBeVisible();
   await expect(two).toBeVisible();
   await expect(one).toContainText(STREET_ONE());
@@ -257,13 +365,21 @@ test("the label page asks for the password first, is never cached, and marks lab
 
   // Earlier projects marked their own labels, so this sheet held exactly
   // these two; the floor still holds if a failed run left one behind.
-  await expect.poll(() => stat(page, "Labels printed")).toBeGreaterThanOrEqual(printedBefore + 2);
+  await expect
+    .poll(() => stat(page, "Labels printed"))
+    .toBeGreaterThanOrEqual(printedBefore + 2);
   for (const name of [ONE(), TWO()]) {
-    await expect(page.getByRole("article", { name, exact: true }).getByText("Label printed", { exact: true })).toBeVisible();
+    await expect(
+      page
+        .getByRole("article", { name, exact: true })
+        .getByText("Label printed", { exact: true }),
+    ).toBeVisible();
   }
 });
 
-test("every label font loads, and a long name and four-line address stay on one label", async ({ page }) => {
+test("every label font loads, and a long name and four-line address stay on one label", async ({
+  page,
+}) => {
   await ensureSignedIn(page);
   const person = `Long label ${project()} ${STAMP}`;
   const url = await createContact(page, person);
@@ -280,56 +396,65 @@ test("every label font loads, and a long name and four-line address stay on one 
   await editRecipient(page, person, { envelopeName: LONG_NAME });
   await startYear(page);
 
-  for (const font of FONTS) {
-    await test.step(font.title, async () => {
-      await page.goto("/cards/settings");
-      await page.getByRole("radio", { name: font.title, exact: true }).check();
-      await page.getByRole("button", { name: "Save settings" }).click();
-      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  try {
+    for (const font of FONTS) {
+      await test.step(font.title, async () => {
+        await chooseFont(page, font.title);
 
-      const label = await openOneLabel(page, LONG_NAME);
-      // Name, then four address lines: street, line 2, city line, country.
-      for (const line of [LONG_NAME, "77 Placeholder Boulevard, Building C", "Suite 1410", "Silver Spring, MD 20910", "United Kingdom"]) {
-        await expect(label).toContainText(line);
-      }
-      if (font.family) {
-        const loaded = await page.evaluate(
-          async ([family, weight]) => {
-            await document.fonts.ready;
-            return document.fonts.check(`${weight} 12pt "${family}"`);
-          },
-          [font.family, font.weight] as const,
-        );
-        expect(loaded, `${font.family} is loaded`).toBe(true);
-      }
-      expect(await fitsOnOneLabel(label), `the label fits in ${font.title}`).toBe(true);
-    });
+        const label = await openOneLabel(page, LONG_NAME);
+        // Name, then four address lines: street, line 2, city line, country.
+        for (const line of [
+          LONG_NAME,
+          "77 Placeholder Boulevard, Building C",
+          "Suite 1410",
+          "Silver Spring, MD 20910",
+          "United Kingdom",
+        ]) {
+          await expect(label).toContainText(line);
+        }
+        if (font.family) {
+          expect(
+            await faceLoaded(page, font.family, font.weight),
+            `${font.family} is loaded`,
+          ).toBe(true);
+        }
+        expect(
+          await fitsOnOneLabel(label),
+          `the label fits in ${font.title}`,
+        ).toBe(true);
+      });
+    }
+
+    // Leave nothing unprinted for the next project's sheet.
+    await markPrinted(page);
+  } finally {
+    // The account's default, whatever step failed.
+    await chooseFont(page, "Script");
   }
-
-  // Leave nothing unprinted for the next project's sheet.
-  await markPrinted(page);
 });
 
-test("a name the bundled fonts lack still prints whole on one label", async ({ page }) => {
+test("a name the bundled fonts lack still prints whole on one label", async ({
+  page,
+}) => {
   await ensureSignedIn(page);
   const person = `Wide script ${project()} ${STAMP}`;
   const url = await createContact(page, person);
-  await addAddress(page, { line1: "5 Linden Row", city: "Falls Church", region: "VA", postalCode: "22046" });
+  await addAddress(page, {
+    line1: "5 Linden Row",
+    city: "Falls Church",
+    region: "VA",
+    postalCode: "22046",
+  });
   await addToCardListFromProfile(page, url);
   await editRecipient(page, person, { envelopeName: NON_LATIN_NAME });
   await startYear(page);
+  // Script is the widest name face and the default; set it rather than
+  // inherit whatever an earlier test left.
+  await chooseFont(page, "Script");
 
   const label = await openOneLabel(page, NON_LATIN_NAME);
   await expect(label.getByText(NON_LATIN_NAME, { exact: true })).toBeVisible();
   expect(await fitsOnOneLabel(label)).toBe(true);
 
   await markPrinted(page);
-});
-
-test("cleaning up: the label font goes back to the default", async ({ page }) => {
-  await ensureSignedIn(page);
-  await page.goto("/cards/settings");
-  await page.getByRole("radio", { name: "Script", exact: true }).check();
-  await page.getByRole("button", { name: "Save settings" }).click();
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
 });

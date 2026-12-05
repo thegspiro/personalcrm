@@ -185,11 +185,14 @@ test("card pages never opt into the offline page cache", async ({ page }) => {
   // The account is cacheable here (the test above proved it), so an absence
   // is the page declining, not the account-wide gate. Every card page names
   // people, and the label page holds every mailing address.
+  //
+  // Asserted per route rather than as an empty cache: /tasks, the warm-up,
+  // opts in itself, and its store can land after the clear above.
   for (const route of ["/cards", "/cards/recipients", "/cards/messages", "/cards/settings"]) {
     await page.goto(route);
     // CacheThisPage posts after 800ms; wait past that before asserting absence.
     await page.waitForTimeout(2_000);
-    expect(await cachedPages(page), `${route} was cached`).toEqual([]);
+    expect(await cachedPages(page), `${route} was cached`).not.toContain(route);
   }
 });
 

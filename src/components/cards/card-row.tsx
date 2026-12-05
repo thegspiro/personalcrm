@@ -11,8 +11,8 @@ import { SubmitButton } from "@/components/form/submit-button";
 import { TermSelect, type TermOption } from "@/components/form/term-select";
 import { useAction } from "@/components/form/use-action";
 import { updateCardAction } from "@/server/actions/cards";
+import { UNREADABLE } from "@/lib/cards";
 import type { Readable } from "@/server/services/cards";
-import { UNREADABLE } from "./cards-header";
 
 /**
  * One card in one year: who it is for, this year's note beside last year's,
@@ -61,6 +61,9 @@ export function CardRow({
   const name = readable(card.envelopeName);
   const greeting = readable(card.greetingName);
   const note = card.personalNote === null ? "" : readable(card.personalNote);
+  // A type turned off since is not among the choices, so the select opens on
+  // "No card type". The form is only ever saved on purpose, and says so.
+  const typeTurnedOff = card.cardTypeId !== null && !cardTypes.some((term) => term.id === card.cardTypeId);
 
   function submit(successMessage: string, onDone?: () => void) {
     return (form: FormData) =>
@@ -92,7 +95,7 @@ export function CardRow({
 
         {card.lifeEvents.length > 0 ? (
           <p className="rounded-lg bg-muted px-2.5 py-1.5 text-xs text-muted-foreground">
-            This year · {card.lifeEvents.join(" · ")}
+            Past year · {card.lifeEvents.join(" · ")}
           </p>
         ) : null}
 
@@ -211,6 +214,11 @@ export function CardRow({
               defaultValue={card.cardTypeId}
               placeholder="No card type"
             />
+            {typeTurnedOff ? (
+              <p className="text-xs text-muted-foreground">
+                {card.cardTypeLabel ?? "Its card type"} has been turned off. Choose another, or none.
+              </p>
+            ) : null}
             <div>
               <SubmitButton size="sm">Save card</SubmitButton>
             </div>
