@@ -1,0 +1,396 @@
+import "server-only";
+import { prisma } from "@/server/db/client";
+import {
+  cardRecipientPrivacyWhere,
+  lifeEventPrivacyWhere,
+  type PrivacyScope,
+} from "@/server/privacy/where";
+import { readField, type Readable } from "@/server/services/cards";
+import { isMailable, lifeEventWindowStart, type LabelAddress } from "@/lib/cards";
+import { calendarDateInTz, plainDateToDb } from "@/lib/dates";
+import { displayName } from "@/lib/utils";
+
+/**
+ * Reads for the holiday card pages.
+ *
+ * Every query that lists or counts cards goes through its recipient with
+ * `cardRecipientPrivacyWhere`, and every number in a `YearView` is counted in
+ * the app from the same filtered rows the list shows. A separate `count()`
+ * would be one more predicate to keep in step, and a total that shifts on
+ * unlock is a disclosure (docs/privacy.md, "Counts, not only rows").
+ *
+ * Encrypted columns are decrypted here for display. A value that cannot be
+ * read comes back as `{ unreadable: true }` rather than blank, and nothing in
+ * this file writes. Nothing here logs a name, a note or an address.
+ */
+
+export interface CardRow {
+  id: string;
+  recipientId: string;
+  envelopeName: Readable;
+  greetingName: Readable;
+  cardTypeId: string | null;
+  cardTypeLabel: string | null;
+  mailable: boolean;
+  hasArchivedMember: boolean;
+  personalNote: Readable | null;
+  lastYearNote: Readable | null;
+  lifeEvents: { id: string; title: string; date: Date; contactName: string }[];
+  labelPrintedAt: Date | null;
+  sentAt: Date | null;
+  skipped: boolean;
+}
+
+export interface YearView {
+  year: number;
+  seasonExists: boolean;
+  total: number;
+  /** A null id is a card with no type, labelled "No card type". */
+  byType: { cardTypeId: string | null; label: string; count: number }[];
+  addressed: number;
+  missingAddress: number;
+  printed: number;
+  sent: number;
+  cards: CardRow[];
+}
+
+export interface RecipientRow {
+  id: string;
+  envelopeName: Readable;
+  greetingName: Readable;
+  notes: Readable | null;
+  cardTypeId: string | null;
+  cardTypeLabel: string | null;
+  addressId: string | null;
+  mailable: boolean;
+  isActive: boolean;
+  hasArchivedMember: boolean;
+  members: {
+    contactId: string;
+    name: string;
+    addresses: { id: string; label: string | null; summary: string }[];
+  }[];
+}
+
+export const NO_CARD_TYPE_LABEL = "No card type";
+
+/** Most life events shown on one card. */
+const LIFE_EVENTS_PER_CARD = 5;
+
+const ADDRESS_SELECT = {
+  line1: true,
+  line2: true,
+  city: true,
+  region: true,
+  postalCode: true,
+  country: true,
+} as const;
+
+/** A non-null encrypted column: stored text is always present. */
+function readRequired(stored: string, ownerId: string, field: "cardRecipient.envelopeName" | "cardRecipient.greetingName"): Readable {
+  return readField(stored, { ownerId, field }) ?? { unreadable: true };
+}
+
+/**
+ * Mailable only with an address chosen and enough of it to print a label. A
+ * recipient left with no members (its last person deleted) is never mailable,
+ * whatever pointer it still holds.
+ */
+function mailableFor(r: { addressId: string | null; address: LabelAddress | null; members: unknown[] }): boolean {
+  return r.members.length > 0 && r.addressId !== null && isMailable(r.address);
+}
+
+/** "12 Oak St, Falls Church"; whatever parts exist when those two do not. */
+function addressSummary(address: LabelAddress): string {
+  const primary = [address.line1, address.city].map((p) => (p ?? "").trim()).filter(Boolean);
+  if (primary.length > 0) return primary.join(", ");
+  return [address.line2, address.region, address.postalCode, address.country]
+    .map((p) => (p ?? "").trim())
+    .filter(Boolean)
+    .join(", ");
+}
+
+/**
+ * By decrypted envelope name, ignoring case and accents. Unreadable names sort
+ * last, in the order the recipients were added; ties fall back to that order
+ * too, so the list is stable.
+ */
+function byEnvelopeName<T extends { envelopeName: Readable; createdAt: Date; id: string }>(a: T, b: T): number {
+  const aName = "value" in a.envelopeName ? a.envelopeName.value : null;
+  const bName = "value" in b.envelopeName ? b.envelopeName.value : null;
+  if (aName !== null && bName === null) return -1;
+  if (aName === null && bName !== null) return 1;
+  if (aName !== null && bName !== null) {
+    const byName = aName.localeCompare(bName, undefined, { sensitivity: "base" });
+    if (byName !== 0) return byName;
+  }
+  const byCreated = a.createdAt.getTime() - b.createdAt.getTime();
+  if (byCreated !== 0) return byCreated;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/**
+ * One year of cards. `year` is chosen by the page (`currentCardYear` for the
+ * default). A year with no season reads as empty; a read never creates one.
+ *
+ * Skipped cards stay in `cards` but are left out of every count.
+ */
+export async function getYearView(
+  ownerId: string,
+  scope: PrivacyScope,
+  year: number,
+  now: Date,
+  timezone: string,
+): Promise<YearView> {
+  const empty: YearView = {
+    year,
+    seasonExists: false,
+    total: 0,
+    byType: [],
+    addressed: 0,
+    missingAddress: 0,
+    printed: 0,
+    sent: 0,
+    cards: [],
+  };
+
+  const season = await prisma.cardSeason.findUnique({
+    where: { ownerId_year: { ownerId, year } },
+    select: { id: true },
+  });
+  if (!season) return empty;
+
+  const recipientWhere = cardRecipientPrivacyWhere(scope);
+  const rows = await prisma.card.findMany({
+    where: { ownerId, seasonId: season.id, recipient: recipientWhere },
+    select: {
+      id: true,
+      recipientId: true,
+      cardTypeId: true,
+      cardTypeLabel: true,
+      personalNote: true,
+      labelPrintedAt: true,
+      sentAt: true,
+      skipped: true,
+      cardType: { select: { label: true, sortOrder: true } },
+      recipient: {
+        select: {
+          envelopeName: true,
+          greetingName: true,
+          addressId: true,
+          createdAt: true,
+          address: { select: ADDRESS_SELECT },
+          members: { select: { contactId: true, contact: { select: { isArchived: true } } } },
+        },
+      },
+    },
+  });
+
+  const recipientIds = rows.map((r) => r.recipientId);
+  const memberIds = [...new Set(rows.flatMap((r) => r.recipient.members.map((m) => m.contactId)))];
+
+  const [lastYear, events] = await Promise.all([
+    // An empty `in` matches nothing, so neither needs a guard for an empty year.
+    prisma.card.findMany({
+      where: {
+        ownerId,
+        season: { year: year - 1 },
+        recipientId: { in: recipientIds },
+        recipient: recipientWhere,
+      },
+      select: { recipientId: true, personalNote: true },
+    }),
+    // One query for every member of every listed card, not one per card.
+    prisma.lifeEvent.findMany({
+      where: {
+        ownerId,
+        date: {
+          gte: lifeEventWindowStart(now, timezone),
+          lte: plainDateToDb(calendarDateInTz(now, timezone)),
+        },
+        OR: [
+          { contactId: { in: memberIds } },
+          { participants: { some: { contactId: { in: memberIds } } } },
+        ],
+        ...lifeEventPrivacyWhere(scope),
+      },
+      orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+      select: {
+        id: true,
+        title: true,
+        date: true,
+        contactId: true,
+        contact: { select: { firstName: true } },
+        participants: { select: { contactId: true } },
+      },
+    }),
+  ]);
+
+  const lastYearNotes = new Map(lastYear.map((c) => [c.recipientId, c.personalNote]));
+
+  const cards = rows
+    .map((row) => {
+      const members = new Set(row.recipient.members.map((m) => m.contactId));
+      const lastNote = lastYearNotes.get(row.recipientId) ?? null;
+      const lifeEvents = events
+        .filter((e) => members.has(e.contactId) || e.participants.some((p) => members.has(p.contactId)))
+        .slice(0, LIFE_EVENTS_PER_CARD)
+        .map((e) => ({ id: e.id, title: e.title, date: e.date, contactName: e.contact.firstName }));
+
+      const card: CardRow & { createdAt: Date } = {
+        id: row.id,
+        recipientId: row.recipientId,
+        envelopeName: readRequired(row.recipient.envelopeName, ownerId, "cardRecipient.envelopeName"),
+        greetingName: readRequired(row.recipient.greetingName, ownerId, "cardRecipient.greetingName"),
+        cardTypeId: row.cardTypeId,
+        // A sent card keeps the name its type had when it went out.
+        cardTypeLabel: row.sentAt ? row.cardTypeLabel : (row.cardType?.label ?? null),
+        mailable: mailableFor(row.recipient),
+        hasArchivedMember: row.recipient.members.some((m) => m.contact.isArchived),
+        personalNote: readField(row.personalNote, { ownerId, field: "card.personalNote" }),
+        lastYearNote: readField(lastNote, { ownerId, field: "card.personalNote" }),
+        lifeEvents,
+        labelPrintedAt: row.labelPrintedAt,
+        sentAt: row.sentAt,
+        skipped: row.skipped,
+        createdAt: row.recipient.createdAt,
+      };
+      return card;
+    })
+    .sort(byEnvelopeName)
+    .map(({ createdAt: _createdAt, ...card }): CardRow => card);
+
+  // Every number below is counted from `rows`, the same filtered set as `cards`.
+  const counted = rows.filter((r) => !r.skipped);
+  const types = new Map<string | null, { label: string; sortOrder: number; count: number }>();
+  for (const r of counted) {
+    const entry = types.get(r.cardTypeId);
+    if (entry) {
+      entry.count += 1;
+    } else {
+      types.set(r.cardTypeId, {
+        label: r.cardTypeId && r.cardType ? r.cardType.label : NO_CARD_TYPE_LABEL,
+        sortOrder: r.cardType?.sortOrder ?? 0,
+        count: 1,
+      });
+    }
+  }
+  const byType = [...types.entries()]
+    .sort(([aId, a], [bId, b]) => {
+      if (aId === null && bId !== null) return 1;
+      if (aId !== null && bId === null) return -1;
+      return a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
+    })
+    .map(([cardTypeId, { label, count }]) => ({ cardTypeId, label, count }));
+
+  const addressed = counted.filter((r) => mailableFor(r.recipient)).length;
+
+  return {
+    year,
+    seasonExists: true,
+    total: counted.length,
+    byType,
+    addressed,
+    missingAddress: counted.length - addressed,
+    printed: counted.filter((r) => r.labelPrintedAt !== null).length,
+    sent: counted.filter((r) => r.sentAt !== null).length,
+    cards,
+  };
+}
+
+/**
+ * The standard message for each active card type this year, beside last
+ * year's for reference. Message text only: no count of cards, so nothing here
+ * depends on the lock.
+ */
+export async function getSeasonMessages(
+  ownerId: string,
+  year: number,
+): Promise<{ cardTypeId: string; label: string; body: Readable | null; lastYear: Readable | null }[]> {
+  const [terms, messages] = await Promise.all([
+    prisma.taxonomyTerm.findMany({
+      where: { ownerId, kind: "CARD_TYPE", isActive: true },
+      orderBy: [{ sortOrder: "asc" }, { label: "asc" }],
+      select: { id: true, label: true },
+    }),
+    prisma.cardSeasonMessage.findMany({
+      where: { ownerId, season: { year: { in: [year, year - 1] } } },
+      select: { cardTypeId: true, body: true, season: { select: { year: true } } },
+    }),
+  ]);
+
+  const thisYear = new Map<string, string>();
+  const previous = new Map<string, string>();
+  for (const m of messages) {
+    (m.season.year === year ? thisYear : previous).set(m.cardTypeId, m.body);
+  }
+
+  const ctx = { ownerId, field: "cardSeasonMessage.body" } as const;
+  return terms.map((term) => ({
+    cardTypeId: term.id,
+    label: term.label,
+    body: readField(thisYear.get(term.id) ?? null, ctx),
+    lastYear: readField(previous.get(term.id) ?? null, ctx),
+  }));
+}
+
+/**
+ * The standing card list, inactive recipients included, sorted like the year
+ * view. A recipient with a private member is withheld whole while locked. A
+ * recipient whose last member was deleted is still listed, with no members,
+ * and is not mailable.
+ */
+export async function listRecipients(ownerId: string, scope: PrivacyScope): Promise<RecipientRow[]> {
+  const rows = await prisma.cardRecipient.findMany({
+    where: { ownerId, ...cardRecipientPrivacyWhere(scope) },
+    select: {
+      id: true,
+      envelopeName: true,
+      greetingName: true,
+      notes: true,
+      cardTypeId: true,
+      addressId: true,
+      isActive: true,
+      createdAt: true,
+      cardType: { select: { label: true } },
+      address: { select: ADDRESS_SELECT },
+      members: {
+        orderBy: { sortOrder: "asc" },
+        select: {
+          contactId: true,
+          contact: {
+            select: {
+              firstName: true,
+              lastName: true,
+              nickname: true,
+              isArchived: true,
+              addresses: { select: { id: true, label: true, ...ADDRESS_SELECT } },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  return rows
+    .map((row) => ({
+      id: row.id,
+      createdAt: row.createdAt,
+      envelopeName: readRequired(row.envelopeName, ownerId, "cardRecipient.envelopeName"),
+      greetingName: readRequired(row.greetingName, ownerId, "cardRecipient.greetingName"),
+      notes: readField(row.notes, { ownerId, field: "cardRecipient.notes" }),
+      cardTypeId: row.cardTypeId,
+      cardTypeLabel: row.cardType?.label ?? null,
+      addressId: row.addressId,
+      mailable: mailableFor(row),
+      isActive: row.isActive,
+      hasArchivedMember: row.members.some((m) => m.contact.isArchived),
+      members: row.members.map((m) => ({
+        contactId: m.contactId,
+        name: displayName(m.contact),
+        addresses: m.contact.addresses.map((a) => ({ id: a.id, label: a.label, summary: addressSummary(a) })),
+      })),
+    }))
+    .sort(byEnvelopeName)
+    .map(({ createdAt: _createdAt, ...row }): RecipientRow => row);
+}

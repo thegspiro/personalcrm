@@ -15,7 +15,7 @@ import {
   householdPrivacyWhere,
   type PrivacyScope,
 } from "@/server/privacy/where";
-import { suggestCardNames } from "@/lib/cards";
+import { isValidCardYear, suggestCardNames } from "@/lib/cards";
 
 type Tx = Prisma.TransactionClient;
 
@@ -360,5 +360,198 @@ export async function addHouseholdAsRecipient(
     const members = await visibleContacts(tx, ownerId, scope, contactIds);
     if (!members) return NOT_FOUND;
     return insertRecipient(tx, ownerId, scope, members, {});
+  });
+}
+
+// ---------------------------------------------------------------- seasons
+
+/**
+ * The label of the owner's card type, or null if it is not theirs. Only an
+ * active type is admitted for a new choice; `activeOnly: false` reads the live
+ * label of a type a card already carries, which may since have been turned off.
+ */
+async function cardTypeLabel(
+  tx: Tx,
+  ownerId: string,
+  cardTypeId: string,
+  activeOnly: boolean,
+): Promise<string | null> {
+  const term = await tx.taxonomyTerm.findFirst({
+    where: { id: cardTypeId, ownerId, kind: "CARD_TYPE", ...(activeOnly ? { isActive: true } : {}) },
+    select: { label: true },
+  });
+  return term?.label ?? null;
+}
+
+/**
+ * Open a year: create its season if absent, and one card for every active
+ * recipient that has none in it yet, starting from the recipient's usual type
+ * and a copy of that type's label. Running it again creates only what is
+ * missing, so a recipient added mid-season can be brought in the same way.
+ *
+ * It takes no privacy scope, deliberately: a recipient the closed lock hides
+ * still gets its card, because a row nobody can read without unlocking
+ * discloses nothing — every read of cards is filtered through the recipient.
+ * The returned `created` count is NOT filtered: it includes hidden recipients,
+ * so it must not be shown to a caller while the lock is closed.
+ */
+export async function startSeason(
+  ownerId: string,
+  year: number,
+  now: Date,
+  timezone: string,
+): Promise<CardResult<{ seasonId: string; created: number }>> {
+  if (!dataKeyAvailable()) return KEY_MISSING;
+  if (!isValidCardYear(year, now, timezone)) return INVALID;
+
+  return transact(async (tx): Promise<CardResult<{ seasonId: string; created: number }>> => {
+    const season = await tx.cardSeason.upsert({
+      where: { ownerId_year: { ownerId, year } },
+      create: { ownerId, year },
+      update: {},
+      select: { id: true },
+    });
+    const recipients = await tx.cardRecipient.findMany({
+      where: { ownerId, isActive: true, cards: { none: { seasonId: season.id } } },
+      select: { id: true, cardTypeId: true, cardType: { select: { label: true } } },
+    });
+    if (recipients.length === 0) return { ok: true, data: { seasonId: season.id, created: 0 } };
+
+    const result = await tx.card.createMany({
+      data: recipients.map((r) => ({
+        ownerId,
+        seasonId: season.id,
+        recipientId: r.id,
+        cardTypeId: r.cardTypeId,
+        cardTypeLabel: r.cardType?.label ?? null,
+      })),
+      skipDuplicates: true,
+    });
+    return { ok: true, data: { seasonId: season.id, created: result.count } };
+  });
+}
+
+/**
+ * Write the standard message for one card type in one year, creating the
+ * season if it does not exist yet. A blank body removes the message.
+ *
+ * `now` and `timezone` decide which years are valid, in the account's
+ * timezone like every other year here.
+ */
+export async function saveSeasonMessage(
+  ownerId: string,
+  year: number,
+  cardTypeId: string,
+  body: string,
+  now: Date,
+  timezone: string,
+): Promise<CardResult<void>> {
+  if (!dataKeyAvailable()) return KEY_MISSING;
+  if (!isValidCardYear(year, now, timezone)) return INVALID;
+  const text = body.trim();
+
+  return transact(async (tx): Promise<CardResult<void>> => {
+    if (!(await cardTypeAdmitted(tx, ownerId, cardTypeId))) return NOT_FOUND;
+
+    if (text === "") {
+      const season = await tx.cardSeason.findUnique({
+        where: { ownerId_year: { ownerId, year } },
+        select: { id: true },
+      });
+      if (season) {
+        await tx.cardSeasonMessage.deleteMany({ where: { ownerId, seasonId: season.id, cardTypeId } });
+      }
+      return { ok: true, data: undefined };
+    }
+
+    const sealed = seal(ownerId, "cardSeasonMessage.body", text);
+    const season = await tx.cardSeason.upsert({
+      where: { ownerId_year: { ownerId, year } },
+      create: { ownerId, year },
+      update: {},
+      select: { id: true },
+    });
+    await tx.cardSeasonMessage.upsert({
+      where: { seasonId_cardTypeId: { seasonId: season.id, cardTypeId } },
+      create: { ownerId, seasonId: season.id, cardTypeId, body: sealed },
+      update: { body: sealed },
+    });
+    return { ok: true, data: undefined };
+  });
+}
+
+/**
+ * Edit one year's card. Only the fields present in the patch change, and only
+ * those are re-encrypted; a blank note or from line clears the column.
+ *
+ * `cardTypeLabel` is a copy of the type's name as the card went out, so a
+ * later rename does not rewrite history: choosing a type refreshes it, a
+ * cleared type clears it, and marking the card sent refreshes it from the live
+ * type at that moment. `now` stamps `sentAt`.
+ */
+export async function updateCard(
+  ownerId: string,
+  scope: PrivacyScope,
+  cardId: string,
+  patch: {
+    cardTypeId?: string | null;
+    personalNote?: string | null;
+    fromLine?: string | null;
+    skipped?: boolean;
+    sent?: boolean;
+  },
+  now: Date,
+): Promise<CardResult<void>> {
+  if (!dataKeyAvailable()) return KEY_MISSING;
+
+  return transact(async (tx): Promise<CardResult<void>> => {
+    const current = await tx.card.findFirst({
+      where: { id: cardId, ownerId, recipient: cardRecipientPrivacyWhere(scope) },
+      select: { id: true, cardTypeId: true },
+    });
+    if (!current) return NOT_FOUND;
+
+    const data: Prisma.CardUncheckedUpdateInput = {};
+    let effectiveTypeId = current.cardTypeId;
+
+    if (patch.cardTypeId !== undefined) {
+      if (patch.cardTypeId) {
+        const label = await cardTypeLabel(tx, ownerId, patch.cardTypeId, true);
+        if (label === null) return NOT_FOUND;
+        data.cardTypeId = patch.cardTypeId;
+        data.cardTypeLabel = label;
+        effectiveTypeId = patch.cardTypeId;
+      } else {
+        data.cardTypeId = null;
+        data.cardTypeLabel = null;
+        effectiveTypeId = null;
+      }
+    }
+
+    if (patch.sent === true) {
+      data.sentAt = now;
+      data.cardTypeLabel = effectiveTypeId
+        ? await cardTypeLabel(tx, ownerId, effectiveTypeId, false)
+        : null;
+    } else if (patch.sent === false) {
+      data.sentAt = null;
+    }
+
+    // Widened: an action may hand over a cleared field as null.
+    const rawNote: string | null | undefined = patch.personalNote;
+    if (rawNote !== undefined) {
+      const note = notesOrNull(rawNote);
+      data.personalNote = note === null ? null : seal(ownerId, "card.personalNote", note);
+    }
+    const rawFrom: string | null | undefined = patch.fromLine;
+    if (rawFrom !== undefined) {
+      const from = notesOrNull(rawFrom);
+      data.fromLine = from === null ? null : seal(ownerId, "card.fromLine", from);
+    }
+    if (patch.skipped !== undefined) data.skipped = patch.skipped;
+
+    // Every check has passed; only now does anything change.
+    await tx.card.update({ where: { id: cardId }, data });
+    return { ok: true, data: undefined };
   });
 }
