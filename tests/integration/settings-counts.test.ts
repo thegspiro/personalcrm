@@ -247,6 +247,47 @@ describe.skipIf(!hasTestDatabase)("settings counts under the lock", () => {
     expect(await usageFor(type.id)).toBe(2);
   });
 
+  it("counts a card type held only by past cards or only by a season message", async () => {
+    // The delete guard counts these too; a tally that ignored them read "0
+    // uses" and then refused the delete.
+    const [onCards, onMessage] = await prisma.taxonomyTerm.findMany({
+      where: { ownerId, kind: "CARD_TYPE" },
+      orderBy: { sortOrder: "asc" },
+      take: 2,
+    });
+    // No usual type on either recipient: only the 2025 cards hold `onCards`.
+    const [open, mixed] = await Promise.all([
+      prisma.cardRecipient.create({ data: { ownerId, envelopeName: "placeholder-a", greetingName: "placeholder-a" } }),
+      prisma.cardRecipient.create({ data: { ownerId, envelopeName: "placeholder-b", greetingName: "placeholder-b" } }),
+    ]);
+    await prisma.cardRecipientMember.createMany({
+      data: [
+        { recipientId: open.id, ownerId, contactId: publicId, sortOrder: 0 },
+        { recipientId: mixed.id, ownerId, contactId: publicId, sortOrder: 0 },
+        { recipientId: mixed.id, ownerId, contactId: privateId, sortOrder: 1 },
+      ],
+    });
+    const season = await prisma.cardSeason.create({ data: { ownerId, year: 2025 } });
+    await prisma.card.createMany({
+      data: [
+        { ownerId, seasonId: season.id, recipientId: open.id, cardTypeId: onCards.id },
+        { ownerId, seasonId: season.id, recipientId: mixed.id, cardTypeId: onCards.id },
+      ],
+    });
+    await prisma.cardSeasonMessage.create({
+      data: { ownerId, seasonId: season.id, cardTypeId: onMessage.id, body: "placeholder" },
+    });
+
+    // The card to the recipient with a private member is withheld; the
+    // message names no one and counts either way.
+    expect(await usageFor(onCards.id)).toBe(1);
+    expect(await usageFor(onMessage.id)).toBe(1);
+
+    state.unlocked = true;
+    expect(await usageFor(onCards.id)).toBe(2);
+    expect(await usageFor(onMessage.id)).toBe(1);
+  });
+
   it("refuses to delete a card type that a recipient, a card or a season message uses", async () => {
     state.unlocked = true;
     const [onRecipient, onCard, onMessage] = await prisma.taxonomyTerm.findMany({

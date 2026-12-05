@@ -161,6 +161,28 @@ describe.skipIf(!hasTestDatabase)("card seasons and the year view", () => {
     expect(result.cards[0].cardTypeLabel).toBeNull();
   });
 
+  it("survives two concurrent first starts of a year", async () => {
+    // A double-submitted "Start year": both requests can find no season, and
+    // the loser's insert meets the (ownerId, year) key. It must retry, not fail.
+    const ids: string[] = [];
+    for (const name of ["A", "B", "C"]) ids.push(await recipient([(await person(name)).id]));
+
+    const [first, second] = await Promise.all([
+      startSeason(ownerId, 2026, NOW, TZ),
+      startSeason(ownerId, 2026, NOW, TZ),
+    ]);
+
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) throw new Error("startSeason refused");
+    expect(first.data.seasonId).toBe(second.data.seasonId);
+    expect(first.data.created + second.data.created).toBe(ids.length);
+    expect(await prisma.cardSeason.count({ where: { ownerId, year: 2026 } })).toBe(1);
+    for (const id of ids) {
+      expect(await prisma.card.count({ where: { recipientId: id } })).toBe(1);
+    }
+  });
+
   it("refuses year 1800 as invalid and creates nothing", async () => {
     expect(await startSeason(ownerId, 1800, NOW, TZ)).toEqual({ ok: false, reason: "invalid" });
     expect(await prisma.cardSeason.count()).toBe(0);
@@ -521,6 +543,23 @@ describe.skipIf(!hasTestDatabase)("card seasons and the year view", () => {
     expect(after.sentAt).toBeNull();
   });
 
+  it("leaves an already-sent card's date and label alone when sent is re-submitted, and still saves the note", async () => {
+    const xmas = await christmas();
+    const id = await recipient([(await person("Tom")).id], { cardTypeId: xmas.id });
+    await start();
+    const card = await cardFor(id);
+    expect((await updateCard(ownerId, UNLOCKED, card.id, { sent: true }, NOW)).ok).toBe(true);
+    await prisma.taxonomyTerm.update({ where: { id: xmas.id }, data: { label: "Noel" } });
+
+    const later = new Date("2026-12-20T12:00:00Z");
+    expect((await updateCard(ownerId, UNLOCKED, card.id, { sent: true, personalNote: "x" }, later)).ok).toBe(true);
+
+    const after = await cardFor(id);
+    expect(after.sentAt).toEqual(NOW);
+    expect(after.cardTypeLabel).toBe("Merry Christmas");
+    expect(readField(after.personalNote, { ownerId, field: "card.personalNote" })).toEqual({ value: "x" });
+  });
+
   it("encrypts the note and from line, clears them on null or blank, and leaves unpatched fields byte-identical", async () => {
     const id = await recipient([(await person("Tom")).id]);
     await start();
@@ -572,6 +611,24 @@ describe.skipIf(!hasTestDatabase)("card seasons and the year view", () => {
     // A blank body removes it.
     await saveSeasonMessage(ownerId, 2026, xmas.id, "  ", NOW, TZ);
     expect(await prisma.cardSeasonMessage.count()).toBe(0);
+  });
+
+  it("survives two concurrent first saves of a message for a new year", async () => {
+    // Both can find no season and no message; the loser's insert meets a
+    // unique key and must retry rather than fail.
+    const xmas = await christmas();
+
+    const results = await Promise.all([
+      saveSeasonMessage(ownerId, 2026, xmas.id, "Peace and joy", NOW, TZ),
+      saveSeasonMessage(ownerId, 2026, xmas.id, "Warm wishes", NOW, TZ),
+    ]);
+
+    expect(results).toEqual([
+      { ok: true, data: undefined },
+      { ok: true, data: undefined },
+    ]);
+    expect(await prisma.cardSeason.count({ where: { ownerId, year: 2026 } })).toBe(1);
+    expect(await prisma.cardSeasonMessage.count({ where: { ownerId } })).toBe(1);
   });
 
   it("refuses another account's or a turned-off card type as not-found, and a bad year as invalid", async () => {

@@ -1,5 +1,5 @@
 import "server-only";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { transact } from "@/server/db/transaction";
 import {
   DataKeyMissingError,
@@ -366,6 +366,26 @@ export async function addHouseholdAsRecipient(
 // ---------------------------------------------------------------- seasons
 
 /**
+ * Run a season write, and once more if it lost a race on a unique key.
+ *
+ * Prisma runs `upsert` on MariaDB as a find then a create, so two first
+ * writes to a year (a double-submitted "Start year", two message saves) can
+ * both find no season and the second insert meets `(ownerId, year)` — or
+ * `(seasonId, cardTypeId)` — as P2002. `transact` restarts only on 1020, and
+ * the failed transaction has already rolled back, so the whole callback runs
+ * again in a fresh one, which now finds the row the other request wrote. Once
+ * only: a second conflict is not a race this explains, and propagates.
+ */
+async function retryOnUniqueConflict<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
+    return work();
+  }
+}
+
+/**
  * The label of the owner's card type, or null if it is not theirs. Only an
  * active type is admitted for a new choice; `activeOnly: false` reads the live
  * label of a type a card already carries, which may since have been turned off.
@@ -404,7 +424,7 @@ export async function startSeason(
   if (!dataKeyAvailable()) return KEY_MISSING;
   if (!isValidCardYear(year, now, timezone)) return INVALID;
 
-  return transact(async (tx): Promise<CardResult<{ seasonId: string; created: number }>> => {
+  return retryOnUniqueConflict(() => transact(async (tx): Promise<CardResult<{ seasonId: string; created: number }>> => {
     const season = await tx.cardSeason.upsert({
       where: { ownerId_year: { ownerId, year } },
       create: { ownerId, year },
@@ -428,7 +448,7 @@ export async function startSeason(
       skipDuplicates: true,
     });
     return { ok: true, data: { seasonId: season.id, created: result.count } };
-  });
+  }));
 }
 
 /**
@@ -450,7 +470,7 @@ export async function saveSeasonMessage(
   if (!isValidCardYear(year, now, timezone)) return INVALID;
   const text = body.trim();
 
-  return transact(async (tx): Promise<CardResult<void>> => {
+  return retryOnUniqueConflict(() => transact(async (tx): Promise<CardResult<void>> => {
     if (!(await cardTypeAdmitted(tx, ownerId, cardTypeId))) return NOT_FOUND;
 
     if (text === "") {
@@ -477,7 +497,7 @@ export async function saveSeasonMessage(
       update: { body: sealed },
     });
     return { ok: true, data: undefined };
-  });
+  }));
 }
 
 /**
@@ -487,7 +507,10 @@ export async function saveSeasonMessage(
  * `cardTypeLabel` is a copy of the type's name as the card went out, so a
  * later rename does not rewrite history: choosing a type refreshes it, a
  * cleared type clears it, and marking the card sent refreshes it from the live
- * type at that moment. `now` stamps `sentAt`.
+ * type at that moment. `now` stamps `sentAt`. `sent: true` on a card already
+ * sent does nothing — a form re-submitting it beside a note edit must not
+ * re-stamp the date or relabel the card after a rename — while the rest of the
+ * patch is still saved.
  */
 export async function updateCard(
   ownerId: string,
@@ -507,7 +530,7 @@ export async function updateCard(
   return transact(async (tx): Promise<CardResult<void>> => {
     const current = await tx.card.findFirst({
       where: { id: cardId, ownerId, recipient: cardRecipientPrivacyWhere(scope) },
-      select: { id: true, cardTypeId: true },
+      select: { id: true, cardTypeId: true, sentAt: true },
     });
     if (!current) return NOT_FOUND;
 
@@ -528,7 +551,7 @@ export async function updateCard(
       }
     }
 
-    if (patch.sent === true) {
+    if (patch.sent === true && current.sentAt === null) {
       data.sentAt = now;
       data.cardTypeLabel = effectiveTypeId
         ? await cardTypeLabel(tx, ownerId, effectiveTypeId, false)
