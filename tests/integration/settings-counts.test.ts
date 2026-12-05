@@ -201,6 +201,85 @@ describe.skipIf(!hasTestDatabase)("settings counts under the lock", () => {
     expect((await prisma.happening.findUniqueOrThrow({ where: { id: happening.id } })).typeId).toBe(type.id);
   });
 
+  it("counts happening types only where the happening's person is visible", async () => {
+    // The tally once had no case for this kind, so every happening type read
+    // as unused on the settings screen.
+    const type = await prisma.taxonomyTerm.findFirstOrThrow({
+      where: { ownerId, kind: "HAPPENING_TYPE", slug: "trip" },
+    });
+    await prisma.happening.createMany({
+      data: [
+        { ownerId, contactId: publicId, typeId: type.id, title: "Lisbon", date: new Date("2026-12-12T00:00:00Z") },
+        { ownerId, contactId: privateId, typeId: type.id, title: "Oslo", date: new Date("2026-12-14T00:00:00Z") },
+      ],
+    });
+
+    expect(await usageFor(type.id)).toBe(1);
+
+    state.unlocked = true;
+    expect(await usageFor(type.id)).toBe(2);
+  });
+
+  it("counts card types by recipient, withholding a recipient with any private member", async () => {
+    const type = await prisma.taxonomyTerm.findFirstOrThrow({
+      where: { ownerId, kind: "CARD_TYPE" },
+    });
+    // Placeholder names: the encryption layer is not under test here.
+    const [open, mixed] = await Promise.all([
+      prisma.cardRecipient.create({
+        data: { ownerId, envelopeName: "placeholder-a", greetingName: "placeholder-a", cardTypeId: type.id },
+      }),
+      prisma.cardRecipient.create({
+        data: { ownerId, envelopeName: "placeholder-b", greetingName: "placeholder-b", cardTypeId: type.id },
+      }),
+    ]);
+    await prisma.cardRecipientMember.createMany({
+      data: [
+        { recipientId: open.id, ownerId, contactId: publicId, sortOrder: 0 },
+        { recipientId: mixed.id, ownerId, contactId: publicId, sortOrder: 0 },
+        { recipientId: mixed.id, ownerId, contactId: privateId, sortOrder: 1 },
+      ],
+    });
+
+    expect(await usageFor(type.id)).toBe(1);
+
+    state.unlocked = true;
+    expect(await usageFor(type.id)).toBe(2);
+  });
+
+  it("refuses to delete a card type that a recipient, a card or a season message uses", async () => {
+    state.unlocked = true;
+    const [onRecipient, onCard, onMessage] = await prisma.taxonomyTerm.findMany({
+      where: { ownerId, kind: "CARD_TYPE" },
+      orderBy: { sortOrder: "asc" },
+      take: 3,
+    });
+    const recipient = await prisma.cardRecipient.create({
+      data: { ownerId, envelopeName: "placeholder", greetingName: "placeholder", cardTypeId: onRecipient.id },
+    });
+    await prisma.cardRecipientMember.createMany({
+      data: [{ recipientId: recipient.id, ownerId, contactId: publicId, sortOrder: 0 }],
+    });
+    const season = await prisma.cardSeason.create({ data: { ownerId, year: 2026 } });
+    // The card names a different type from its recipient's usual one, so each
+    // term is held by exactly one kind of row.
+    await prisma.card.create({
+      data: { ownerId, seasonId: season.id, recipientId: recipient.id, cardTypeId: onCard.id },
+    });
+    await prisma.cardSeasonMessage.create({
+      data: { ownerId, seasonId: season.id, cardTypeId: onMessage.id, body: "placeholder" },
+    });
+
+    for (const term of [onRecipient, onCard, onMessage]) {
+      const result = await deleteTerm(term.id);
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/^1 record uses this\./);
+      expect(await prisma.taxonomyTerm.count({ where: { id: term.id } })).toBe(1);
+    }
+    expect(await prisma.cardSeasonMessage.count()).toBe(1);
+    expect((await prisma.card.findFirstOrThrow()).cardTypeId).toBe(onCard.id);
+  });
+
   it("counts custom-field values the same way", async () => {
     const [onContacts, onProfiles] = await Promise.all([
       prisma.customFieldDefinition.create({

@@ -4,6 +4,7 @@ import { prisma } from "@/server/db/client";
 import { listTermsByKind, type Term } from "@/server/taxonomy/queries";
 import { TAXONOMY_KIND_ORDER } from "@/server/taxonomy/defaults";
 import {
+  cardRecipientPrivacyWhere,
   contactPrivacyWhere,
   factPrivacyWhere,
   interactionPrivacyWhere,
@@ -58,6 +59,8 @@ export async function listTaxonomyAdmin(ownerId: string): Promise<TaxonomyGroup[
     gifts,
     lifeEvents,
     plans,
+    happenings,
+    cardRecipients,
   ] = await Promise.all([
     prisma.contact.groupBy({
       by: ["categoryId"],
@@ -130,6 +133,18 @@ export async function listTaxonomyAdmin(ownerId: string): Promise<TaxonomyGroup[
       where: { ownerId, ...viaOptionalContactPrivacyWhere(scope) },
       _count: { _all: true },
     }),
+    prisma.happening.groupBy({
+      by: ["typeId"],
+      // A happening always has a contact, and the contact is its only marker.
+      where: { ownerId, ...viaContactPrivacyWhere(scope) },
+      _count: { _all: true },
+    }),
+    prisma.cardRecipient.groupBy({
+      by: ["cardTypeId"],
+      // Withheld whole when any member is private, as the card list is.
+      where: { ownerId, ...cardRecipientPrivacyWhere(scope) },
+      _count: { _all: true },
+    }),
   ]);
 
   const counts = new Map<string, number>();
@@ -158,6 +173,8 @@ export async function listTaxonomyAdmin(ownerId: string): Promise<TaxonomyGroup[
   tally(gifts, "occasionId");
   tally(lifeEvents, "typeId");
   tally(plans, "categoryId");
+  tally(happenings, "typeId");
+  tally(cardRecipients, "cardTypeId");
 
   const labels = new Map<string, string>();
   for (const kind of TAXONOMY_KIND_ORDER) {
