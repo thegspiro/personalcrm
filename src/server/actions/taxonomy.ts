@@ -315,6 +315,14 @@ async function termUsageCount(id: string, kind: TaxonomyKind): Promise<number> {
       return prisma.gift.count({ where: { occasionId: id } });
     case "LIFE_EVENT_TYPE":
       return prisma.lifeEvent.count({ where: { typeId: id } });
+    case "CARD_TYPE":
+      // A season's message for this type cascades with it, so it counts as a
+      // use: deleting the term would otherwise take a year's message with it.
+      return (
+        (await prisma.cardRecipient.count({ where: { cardTypeId: id } })) +
+        (await prisma.card.count({ where: { cardTypeId: id } })) +
+        (await prisma.cardSeasonMessage.count({ where: { cardTypeId: id } }))
+      );
     default:
       return 0;
   }

@@ -81,6 +81,10 @@ model User {
   familyDismissals     FamilySuggestionDismissal[]
   duplicateDismissals  DuplicateDismissal[]
   happenings           Happening[]
+  cardRecipients       CardRecipient[]
+  cardSeasons          CardSeason[]
+  cardSeasonMessages   CardSeasonMessage[]
+  cards                Card[]
 }
 
 model Session {
@@ -96,6 +100,12 @@ model Session {
   /// kept server-side so the client cannot claim to be unlocked, and so it
   /// dies with the session rather than lingering in a cookie.
   privacyUnlockedAt DateTime?
+
+  /// When the account password was last re-entered on this session, for the
+  /// card label page. Kept server-side for the same reason as
+  /// `privacyUnlockedAt`: a cookie could claim it, and it should die with the
+  /// session. Null means never.
+  reauthenticatedAt DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -240,6 +250,21 @@ model UserPreference {
   pwaInstalledAt        DateTime?
   updatedAt             DateTime  @updatedAt
 
+  /// Holiday cards: the line the cards are signed from, and the return address
+  /// printed on labels. Both encrypted. The return address is one encrypted
+  /// JSON object — {line1, line2, city, region, postalCode, country} — rather
+  /// than six columns, so its shape is not readable from the database either.
+  cardFromLine      String? @db.Text
+  cardReturnAddress String? @db.Text
+  /// Label size in inches. Defaults to the 3 × 2 inch label the feature was
+  /// built for.
+  cardLabelWidthIn  Decimal @default(3.00) @db.Decimal(4, 2)
+  cardLabelHeightIn Decimal @default(2.00) @db.Decimal(4, 2)
+  /// Which bundled font pair labels print in. Not encrypted: it says nothing
+  /// about anybody. Values are the keys of `LABEL_FONTS`; anything else is
+  /// read as the default.
+  cardLabelFont     String  @default("script") @db.VarChar(16)
+
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
@@ -318,6 +343,7 @@ enum TaxonomyKind {
   LIFE_EVENT_TYPE
   PLAN_CATEGORY
   HAPPENING_TYPE
+  CARD_TYPE
 }
 
 model TaxonomyTerm {
@@ -341,20 +367,23 @@ model TaxonomyTerm {
 
   owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
 
-  contactsAsCategory      Contact[]         @relation("ContactCategory")
-  contactsAsMeetingSource Contact[]         @relation("ContactMeetingSource")
-  contactMethods          ContactMethod[]   @relation("ContactMethodType")
-  interactions            Interaction[]     @relation("InteractionType")
-  facts                   Fact[]            @relation("FactCategory")
-  importantDates          ImportantDate[]   @relation("ImportantDateType")
-  lifeEvents              LifeEvent[]       @relation("LifeEventType")
-  relationships           Relationship[]    @relation("RelationshipType")
-  romanticStages          RomanticProfile[] @relation("DatingStage")
-  romanticSources         RomanticProfile[] @relation("DatingSource")
-  dateEntries             DateEntry[]       @relation("DateActivityType")
-  plans                   Plan[]            @relation("PlanCategory")
-  gifts                   Gift[]            @relation("GiftOccasion")
-  happenings              Happening[]       @relation("HappeningType")
+  contactsAsCategory      Contact[]           @relation("ContactCategory")
+  contactsAsMeetingSource Contact[]           @relation("ContactMeetingSource")
+  contactMethods          ContactMethod[]     @relation("ContactMethodType")
+  interactions            Interaction[]       @relation("InteractionType")
+  facts                   Fact[]              @relation("FactCategory")
+  importantDates          ImportantDate[]     @relation("ImportantDateType")
+  lifeEvents              LifeEvent[]         @relation("LifeEventType")
+  relationships           Relationship[]      @relation("RelationshipType")
+  romanticStages          RomanticProfile[]   @relation("DatingStage")
+  romanticSources         RomanticProfile[]   @relation("DatingSource")
+  dateEntries             DateEntry[]         @relation("DateActivityType")
+  plans                   Plan[]              @relation("PlanCategory")
+  gifts                   Gift[]              @relation("GiftOccasion")
+  happenings              Happening[]         @relation("HappeningType")
+  cardRecipients          CardRecipient[]     @relation("CardRecipientType")
+  cardSeasonMessages      CardSeasonMessage[] @relation("CardSeasonMessageType")
+  cards                   Card[]              @relation("CardType")
 
   @@unique([ownerId, kind, slug])
   @@index([ownerId, kind, sortOrder])
@@ -442,6 +471,7 @@ model Contact {
   associateLinks          AssociateLink[]             @relation("AssociateLinks")
   associateNotesHeard     AssociateNote[]             @relation("AssociateNoteSource")
   namedAsAssociate        Associate[]                 @relation("AssociatePromoted")
+  cardMemberships         CardRecipientMember[]
 
   /// Referenced by `ContactTag`'s composite key; see the note there.
   @@unique([ownerId, id])
@@ -493,7 +523,10 @@ model Address {
   osmType   String?  @db.VarChar(1)
   osmId     BigInt?
 
-  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  contact        Contact         @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  /// Card recipients mailed here. The pointer clears when this address is
+  /// deleted; see `CardRecipient.address`.
+  cardRecipients CardRecipient[]
 
   @@index([contactId])
 }
@@ -1572,6 +1605,151 @@ model Flag {
   @@index([contactId, kind])
   @@index([ownerId, contactId])
   @@index([ownerId, kind])
+}
+
+// ---------------------------------------------------------------------------
+// Holiday cards
+// ---------------------------------------------------------------------------
+//
+// Columns marked "encrypted" hold AES-256-GCM ciphertext under
+// `DATA_ENCRYPTION_KEY` (src/server/crypto/data-encryption.ts), bound to the
+// owner and the field, and never plain text. Ids, years, card types, dates and
+// status flags stay readable because the counts and filters need the database
+// to read them.
+//
+// Every reference between card rows, and from a card row to a person, is a
+// same-owner composite key. Two are not, and the card service checks their
+// owner instead. The mailing address is `SET NULL`, which MariaDB refuses on a
+// composite key whose `ownerId` is not nullable (see `LifeEvent.place`), and
+// `Address` carries no `ownerId` to key on in any case. The card type is a
+// single-column key like every other reference to a `TaxonomyTerm`.
+
+/// One entry on the standing card list: who a card goes to, however many
+/// people that is. The names are the recipient's own rather than derived from
+/// its members, because "The Whitfields" and "Dear Tom and Ann" are written by
+/// hand, and they are not saved per year — a past year shows today's names, so
+/// a removed or private person's name cannot linger in an old season.
+model CardRecipient {
+  id           String   @id @default(cuid())
+  ownerId      String
+  /// Encrypted. The name line on the envelope.
+  envelopeName String   @db.Text
+  /// Encrypted. How the card inside opens.
+  greetingName String   @db.Text
+  /// Encrypted.
+  notes        String?  @db.Text
+  /// The usual card type; one year's card can override it.
+  cardTypeId   String?
+  /// One member's existing `Address`, not a copy, so editing the address on the
+  /// person's profile updates the label. Clears if that address is deleted.
+  addressId    String?
+  /// Off the list without losing its history.
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  owner    User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  cardType TaxonomyTerm?         @relation("CardRecipientType", fields: [cardTypeId], references: [id], onDelete: SetNull)
+  /// Single-column: see the note above this section.
+  address  Address?              @relation(fields: [addressId], references: [id], onDelete: SetNull)
+  members  CardRecipientMember[]
+  cards    Card[]
+
+  /// Referenced by `CardRecipientMember` and `Card`'s same-owner keys.
+  @@unique([ownerId, id])
+  @@index([ownerId, isActive])
+  @@index([cardTypeId])
+  @@index([addressId])
+}
+
+/// One person on a card, in the order the names are suggested. A person may be
+/// on more than one card: a uniqueness rule here would let "already on your
+/// list" reveal a card the lock is hiding.
+///
+/// Deleting the person deletes the membership. A recipient left with no
+/// members is removed by the contact delete path, not by the database.
+model CardRecipientMember {
+  recipientId String
+  ownerId     String
+  contactId   String
+  sortOrder   Int    @default(0)
+
+  recipient CardRecipient @relation(fields: [ownerId, recipientId], references: [ownerId, id], onDelete: Cascade)
+  contact   Contact       @relation(fields: [ownerId, contactId], references: [ownerId, id], onDelete: Cascade)
+
+  @@id([recipientId, contactId])
+  @@index([ownerId, recipientId])
+  @@index([ownerId, contactId])
+}
+
+/// One year of cards for one account.
+model CardSeason {
+  id        String   @id @default(cuid())
+  ownerId   String
+  year      Int
+  createdAt DateTime @default(now())
+
+  owner    User                @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  messages CardSeasonMessage[]
+  cards    Card[]
+
+  /// Referenced by `CardSeasonMessage` and `Card`'s same-owner keys.
+  @@unique([ownerId, id])
+  @@unique([ownerId, year])
+}
+
+/// The standard message for one card type in one season.
+model CardSeasonMessage {
+  id         String   @id @default(cuid())
+  ownerId    String
+  seasonId   String
+  cardTypeId String
+  /// Encrypted.
+  body       String   @db.Text
+  updatedAt  DateTime @updatedAt
+
+  owner    User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  season   CardSeason   @relation(fields: [ownerId, seasonId], references: [ownerId, id], onDelete: Cascade)
+  /// A message belongs to its type: there is nothing left to say it for once
+  /// the type is gone. Deleting a type in use is refused by the taxonomy
+  /// settings, so this only fires on a type nothing else points at.
+  cardType TaxonomyTerm @relation("CardSeasonMessageType", fields: [cardTypeId], references: [id], onDelete: Cascade)
+
+  @@unique([seasonId, cardTypeId])
+  @@index([ownerId, seasonId])
+  @@index([cardTypeId])
+}
+
+/// One recipient in one season.
+model Card {
+  id             String    @id @default(cuid())
+  ownerId        String
+  seasonId       String
+  recipientId    String
+  /// This year's type, starting as the recipient's usual one.
+  cardTypeId     String?
+  /// A plain copy of the type's label when the card was made, so renaming or
+  /// deleting a type does not rewrite past years.
+  cardTypeLabel  String?   @db.VarChar(96)
+  /// Encrypted.
+  personalNote   String?   @db.Text
+  /// Encrypted. Overrides the account's from line for this card.
+  fromLine       String?   @db.Text
+  labelPrintedAt DateTime?
+  sentAt         DateTime?
+  skipped        Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  owner     User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  season    CardSeason    @relation(fields: [ownerId, seasonId], references: [ownerId, id], onDelete: Cascade)
+  recipient CardRecipient @relation(fields: [ownerId, recipientId], references: [ownerId, id], onDelete: Cascade)
+  cardType  TaxonomyTerm? @relation("CardType", fields: [cardTypeId], references: [id], onDelete: SetNull)
+
+  @@unique([seasonId, recipientId])
+  @@index([ownerId, seasonId])
+  @@index([ownerId, recipientId])
+  @@index([cardTypeId])
 }
 
 // ---------------------------------------------------------------------------
