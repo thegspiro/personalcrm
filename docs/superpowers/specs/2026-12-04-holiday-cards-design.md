@@ -1,28 +1,28 @@
 # Holiday cards for personalcrm: design
 
 Date: 2026-12-03, revised 2026-12-04 (security review, then encryption at rest)
-Status: awaiting Gabriel's approval
+Status: approved 2026-12-04
 Repo: thegspiro/personalcrm (Next.js 15, Prisma, MariaDB, single container)
 
-Lines marked **(call)** are choices Claude made that Gabriel has not explicitly agreed to. Everything else is what he said or approved.
+Lines marked **(call)** are choices Claude made that the owner has not explicitly agreed to. Everything else is what the owner said or approved.
 
 ## Why
 
-Gabriel sends about forty holiday cards a year. He picks the card and greeting to match what each recipient celebrates (Merry Christmas, Happy Holidays, Happy Hanukkah), wants every mailing address in one place, prints labels on a Rollo, and wants to see what he wrote to each person last year. His partner uses the same installation under a separate account and would run a separate list.
+The owner sends about forty holiday cards a year, picks the card and greeting to match what each recipient celebrates (Merry Christmas, Happy Holidays, Happy Hanukkah), wants every mailing address in one place, prints labels on a Rollo, and wants to see what was written to each person last year. Accounts on one installation keep separate lists.
 
-The installation is reachable from the public internet. Gabriel's stated worry is an attacker getting in through the site and taking the data out in bulk. He also wants the information encrypted where it is stored.
+The feature is designed for an internet-facing install. The stated worry is an attacker getting in through the site and taking the data out in bulk. The owner also wants the information encrypted where it is stored.
 
 ## Goals
 
 - Keep a standing list of card recipients inside the CRM, built from existing people.
 - One card can go to one person or to several (a couple, a family).
 - Record a usual card type per recipient, and let one year override it.
-- Show a per-year view with a count of cards by type, so he knows how many of each to buy or print.
+- Show a per-year view with a count of cards by type, so the owner knows how many of each to buy or print.
 - Store one standard message per card type per year, plus an optional personal note per card.
 - Show last year's standard message and personal note next to each card while writing this year's.
 - Surface each recipient's life events from the past year as prompts for a personal note.
 - Print 2×3 inch address labels on a Rollo, one label per page.
-- A per-account "from" line (for example, both partners' names), overridable per card.
+- A per-account "from" line (for example, a couple's names), overridable per card.
 - The label page, which shows every mailing address at once, is protected by password re-entry.
 - The card feature's own text is encrypted in the database under a key held in the environment, and decrypted only for the signed-in account it belongs to.
 
@@ -34,8 +34,8 @@ The installation is reachable from the public internet. Gabriel's stated worry i
 - Reminders or notifications about cards.
 - Printing return-address labels. The return address is stored only.
 - A generated PDF, or any new dependency.
-- Encrypting the existing address table. Gabriel wants it; it is the next project (see "Follow-up projects"). **Until it ships, the mailing addresses that labels print from remain plain text in the database.**
-- A key derived from each person's password. Gabriel chose a key in the environment with sign-in as the unlock.
+- Encrypting the existing address table. The owner wants it; it is the next project (see "Follow-up projects"). **Until it ships, the mailing addresses that labels print from remain plain text in the database.**
+- A key derived from each person's password. The owner chose a key in the environment with sign-in as the unlock.
 - Changing the key after data exists (rotation). **(call)**
 - Passkeys. See "Follow-up projects".
 
@@ -65,17 +65,17 @@ The installation is reachable from the public internet. Gabriel's stated worry i
 
 **Where the data lives**
 
-1. Dedicated card tables. **Chosen by Gabriel.** Supports shared envelopes, two name lines, a standard message per type, and simple counts. Costs one additive migration.
+1. Dedicated card tables. **Chosen by the owner.** Supports shared envelopes, two name lines, a standard message per type, and simple counts. Costs one additive migration.
 2. Reuse tags, a custom field and gift entries. No migration, but cannot represent a shared envelope, two name lines, or a per-type message. Rejected.
 
 **How labels print**
 
-1. A browser print page sized to the label. **Chosen by Gabriel.** No new dependency. He sets the paper size in the print dialog the first time.
+1. A browser print page sized to the label. **Chosen by the owner.** No new dependency. The paper size is set in the print dialog the first time.
 2. A server-generated PDF. Exact sizing and a file to keep, but adds a PDF library. Rejected.
 
 **How the data is protected at rest**
 
-1. A key in the environment, used by the app for signed-in accounts. **Chosen by Gabriel.** Protects a copied database or backup. Does not protect against someone who controls the server or holds a signed-in session.
+1. A key in the environment, used by the app for signed-in accounts. **Chosen by the owner.** Protects a copied database or backup. Does not protect against someone who controls the server or holds a signed-in session.
 2. A key derived from each person's password or privacy PIN. Protects even against someone holding the whole server while the account is locked, but a forgotten password loses the data and background features cannot read anything while signed out. Not chosen.
 3. Encrypting only the storage underneath (Unraid, backup destination). No code, covers every table, same protection as option 1 against a stolen disk. Claude's earlier recommendation; can be done in addition.
 4. A hash. One-way, so the data could never be read back. Ruled out.
@@ -96,7 +96,7 @@ Additive migration with a `down.sql`. Fields marked 🔒 are stored encrypted.
 
 Not encrypted: ids, the year, card type, dates, and status flags. The counts view and filters need the database to read these.
 
-**Names are not saved per year.** Approved by Gabriel after the security review. A past year shows the recipient's current envelope and greeting names. A saved copy could keep a private or removed person's name visible in old years with nothing left to hide it. Only the card type label is saved on the card, so renaming or deleting a card type does not rewrite history.
+**Names are not saved per year.** Approved by the owner after the security review. A past year shows the recipient's current envelope and greeting names. A saved copy could keep a private or removed person's name visible in old years with nothing left to hide it. Only the card type label is saved on the card, so renaming or deleting a card type does not rewrite history.
 
 **A person may be on more than one card.** Approved after the security review. There is no "one card per person" rule in the database. A duplicate is pointed out only when the lock is open and both cards are visible. A uniqueness rule would let "already on your list" reveal a hidden card.
 
@@ -106,12 +106,12 @@ Not encrypted: ids, the year, card type, dates, and status flags. The counts vie
 
 ### Encryption at rest
 
-**What Gabriel asked for:** an encryption key in the `.env` file, with the information decrypted when someone has entered their account password to sign in.
+**What the owner asked for:** an encryption key in the `.env` file, with the information decrypted when someone has entered their account password to sign in.
 
 **The key**
 
 - A new setting, `DATA_ENCRYPTION_KEY`, read from the environment. It is separate from `AUTH_SECRET`.
-- **(call)** It follows the same rule as `AUTH_SECRET`: a value in the environment wins; a container install without one generates a key into `/config/secrets.json`. This keeps an upgrade from breaking other people's installs of the open-source app. Gabriel sets his in `.env`.
+- **(call)** It follows the same rule as `AUTH_SECRET`: a value in the environment wins; a container install without one generates a key into `/config/secrets.json`. This keeps an upgrade from breaking other people's installs of the open-source app. An operator who wants their own sets it in `.env`.
 - **(call)** A value that is too short is refused at startup with a clear message.
 
 **How it is used**
@@ -144,7 +144,7 @@ When people are added to a card, the app suggests both lines and the user can ed
 | Two people, same last name | Sam and Alex Whitfield | Sam and Alex |
 | Two people, different last names | Sam Whitfield and Alex Chen | Sam and Alex |
 
-Gabriel confirmed the third row. A person he addresses by first name only is handled by editing the envelope name once. **(call)** Three or more people get a comma-separated suggestion; the builder picks the exact wording.
+The owner confirmed the third row. A person addressed by first name only is handled by editing the envelope name once. **(call)** Three or more people get a comma-separated suggestion; the builder picks the exact wording.
 
 People can be grouped onto one card directly. A shortcut pulls in the members of an existing household, but a household is not required.
 
@@ -185,7 +185,7 @@ The page prints either every card not yet printed or a selection. Recipients wit
 
 ### Security and privacy
 
-Approved by Gabriel after the security review unless marked.
+Approved by the owner after the security review unless marked.
 
 **The privacy lock**
 
@@ -237,21 +237,21 @@ Approved by Gabriel after the security review unless marked.
 ## Rollout
 
 - Additive migration, applied by the container on start as usual. Existing accounts get the three card types through the existing seed backfill.
-- **One configuration change:** `DATA_ENCRYPTION_KEY`. On Gabriel's install, add it to `.env` before upgrading and store a copy somewhere other than the database backups. Installs that do not set it get a generated key in `/config/secrets.json`.
+- **One configuration change:** `DATA_ENCRYPTION_KEY`. On an install that sets its own key, add it to `.env` before upgrading and store a copy somewhere other than the database backups. Installs that do not set it get a generated key in `/config/secrets.json`.
 - No port changes.
 - Rollback is the `down.sql` plus the previous image; card data entered in between would be lost on rollback.
 
-Operator note for a public install: set `DISABLE_SIGNUP=true` once both accounts exist. It ships as `false`.
+Operator note for an internet-facing install: set `DISABLE_SIGNUP=true` once its accounts exist. It ships as `false`.
 
 ## Follow-up projects
 
 Each gets its own design and approval. **(call on the order)**
 
-**1. Encrypt the existing address table.** Gabriel asked for this. It converts data that already exists and touches address search, the address lookup, postal-code handling, import, export, vCard and duplicate detection, so it needs a tested conversion and rollback of its own. It reuses the key and method introduced here.
+**1. Encrypt the existing address table.** The owner asked for this. It converts data that already exists and touches address search, the address lookup, postal-code handling, import, export, vCard and duplicate detection, so it needs a tested conversion and rollback of its own. It reuses the key and method introduced here.
 
-**2. Passkey sign-in.** Agreed with Gabriel, because it changes authentication.
+**2. Passkey sign-in.** Agreed with the owner, because it changes authentication.
 
 - A passkey becomes the preferred second step at sign-in. Authenticator codes and recovery codes stay as backups.
-- Uses the SimpleWebAuthn library, which Gabriel approved for that project.
+- Uses the SimpleWebAuthn library, which the owner approved for that project.
 - A passkey is tied to the site's web address, so it works at the public HTTPS address and not by local IP.
 - That design should also decide whether export and the label page move from password re-entry to a passkey check, and whether export gains a re-entry check at all, which it lacks today.

@@ -1,7 +1,7 @@
 # Holiday cards: label font addendum
 
 Date: 2026-12-04
-Status: approved by Gabriel ("go with your suggestions") after seeing the font mockup
+Status: approved by the owner ("go with your suggestions") after seeing the font mockup
 Read with: `claude/holiday-cards-design.md` and `claude/holiday-cards-plan.md`. Where this differs from them, this wins. When the docs are copied into the repo at the start of the build, fold this into both.
 
 ## Decision
@@ -17,7 +17,7 @@ The label font is a per-account setting with a short fixed list. Each choice sty
 
 Left off the list on purpose: Cormorant Garamond and Great Vibes. Their thin strokes are likely to break up on a thermal printer, and Great Vibes wrapped a normal-length name onto two lines in the mockup. A script face is never used for address lines, so mail sorting can read them.
 
-**(call)** Which four made the list. Gabriel accepted Claude's suggestions without naming fonts individually.
+**(call)** Which four made the list. The owner accepted Claude's suggestions without naming fonts individually.
 
 ## What this changes in the design
 
