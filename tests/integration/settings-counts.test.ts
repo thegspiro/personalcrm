@@ -176,6 +176,31 @@ describe.skipIf(!hasTestDatabase)("settings counts under the lock", () => {
     expect(unlocked.error).toMatch(/^1 record uses this\./);
   });
 
+  it("refuses to delete a happening type that a happening still uses", async () => {
+    // The guard once had no case for this kind and fell through to zero, so the
+    // delete went ahead and SET NULL quietly stripped the type off every
+    // happening filed under it.
+    state.unlocked = true;
+    const type = await prisma.taxonomyTerm.findFirstOrThrow({
+      where: { ownerId, kind: "HAPPENING_TYPE", slug: "trip" },
+    });
+    const happening = await prisma.happening.create({
+      data: {
+        ownerId,
+        contactId: publicId,
+        typeId: type.id,
+        title: "Lisbon",
+        date: new Date("2026-12-12T00:00:00Z"),
+      },
+    });
+
+    const result = await deleteTerm(type.id);
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/^1 record uses this\./);
+    expect(await prisma.taxonomyTerm.count({ where: { id: type.id } })).toBe(1);
+    expect((await prisma.happening.findUniqueOrThrow({ where: { id: happening.id } })).typeId).toBe(type.id);
+  });
+
   it("counts custom-field values the same way", async () => {
     const [onContacts, onProfiles] = await Promise.all([
       prisma.customFieldDefinition.create({
