@@ -332,6 +332,32 @@ export async function removeRecipient(
 }
 
 /**
+ * Delete those of these recipients that no longer have any member, and with
+ * them, by cascade, their cards in every season. Returns how many went.
+ *
+ * Called by the contact delete path inside its own transaction, after the
+ * contact (and so its memberships) is gone: a card addressed to nobody is not
+ * a card. A recipient that still has a member stays; if its mailing address
+ * was the deleted person's, the database has already cleared `addressId`.
+ *
+ * It takes no privacy scope, deliberately. Counting members through the lock
+ * would read a recipient whose only remaining member is private as empty and
+ * delete it from behind a closed lock. It touches no encrypted column, so it
+ * needs no key.
+ */
+export async function removeMemberlessRecipients(
+  tx: Tx,
+  ownerId: string,
+  recipientIds: string[],
+): Promise<number> {
+  if (recipientIds.length === 0) return 0;
+  const result = await tx.cardRecipient.deleteMany({
+    where: { ownerId, id: { in: [...new Set(recipientIds)] }, members: { none: {} } },
+  });
+  return result.count;
+}
+
+/**
  * One card for a whole household: its members in the household's order, names
  * suggested from them. The address is left for the user to choose.
  */
