@@ -661,6 +661,52 @@ unlocked keeps the ids it listed, and closing the lock in another tab does not
 empty it, so the write is the only place that check can be made. See
 [privacy.md](privacy.md) for what the predicate admits.
 
+### Holiday cards — `actions/cards.ts`
+
+| Action | Notes |
+| --- | --- |
+| `createRecipientAction` | People as repeated `contactIds`, in order, 1 to 12. `envelopeName` and `greetingName` (up to 191) are suggested from the people when blank; `notes` up to 2,000; optional `cardTypeId` and `addressId`. Returns the new id |
+| `updateRecipientAction` | By `id`. Present-key rule (below) for every field; `contactIds` replaces the people only when the form carries the key at least once. A present but empty name is refused, not blanked. `isActive` takes someone off the list without deleting their history |
+| `removeRecipientAction` | By `id`. Deletes the recipient and its cards in every year — explicit deletion |
+| `addHouseholdRecipientAction` | By `householdId`. One card for the household, members in its order |
+| `startSeasonAction` | `year`. Gives every active recipient a card for that year. Returns no count: the service's includes recipients the closed lock hides |
+| `saveSeasonMessageAction` | `year`, `cardTypeId`, `body` (up to 2,000). An empty `body` removes the message; an absent one is refused rather than read as empty |
+| `updateCardAction` | By `id`. `cardTypeId`, `personalNote`, `fromLine`, `skipped`, `sent`, each only when present |
+| `saveCardSettingsAction` | `cardFromLine`, the return address (`returnLine1`, `returnLine2`, `returnCity`, `returnRegion`, `returnPostalCode`, `returnCountry`), `cardLabelWidthIn`, `cardLabelHeightIn` (1 to 8.5 inches), `cardLabelFont` (one of `LABEL_FONTS`, otherwise a field error on `cardLabelFont`) |
+| `confirmLabelAccessAction` | `currentPassword`. `confirmPasswordForOwner` (throttled like sign-in), and only on success `markReauthenticated`, which opens a ten-minute window on this session's row. A refusal is returned as that function gave it |
+| `markLabelsPrintedAction` | Repeated `cardIds`, 1 to 500. Refused with "Enter your password again to continue." unless this session re-entered the password within the window. Returns how many cards it marked, which only ever counts visible cards of the caller's own |
+
+Each scopes by the session's owner and, where it names a person or a card,
+reads the privacy scope live and passes it to the service
+(`src/server/services/cards.ts`), which re-checks ownership and the lock
+inside its own transaction. An id that is another account's, hidden by the
+lock or nonexistent answers "That wasn't found." in every case. Without
+`DATA_ENCRYPTION_KEY` a write that needs it answers "Card data can't be saved
+because the encryption key isn't configured."; a request the service refuses
+after validation passed answers "Please check what you entered and try again."
+
+**The present-key rule.** A stored encrypted value that cannot be read — a
+different key, damage — is shown as unreadable and must never be overwritten
+unless the user chose to. So an action editing an existing row sends a field
+to the service only when its key is present in the `FormData`, and an absent
+field is never defaulted to empty; the pages leave out or disable the input
+for an unreadable value, and its ciphertext stays byte for byte as it was. A
+present but empty `notes`, `personalNote`, `fromLine` or `cardFromLine` clears
+the column to NULL; a present but empty `cardTypeId` or `addressId` clears the
+reference. `skipped` and `sent` are read as the `bool` helper reads them, but
+only when present, so a missing box is not a "no".
+
+The return address is one encrypted JSON value. When any of its six fields is
+present, all six are read — an absent one as empty — and the whole value is
+re-encrypted; all six empty stores NULL; none present leaves the column alone.
+Settings need the key only when `cardFromLine` or a return-address field is in
+the form, so the label size and font can be set without it. Nothing in a
+settings form is saved unless all of it validates.
+
+`startSeasonAction` and `saveSeasonMessageAction` read no privacy scope: the
+service takes none, because a card nobody can read without unlocking discloses
+nothing and every read of cards goes through the recipient.
+
 ### Customization
 
 | File | Actions |
