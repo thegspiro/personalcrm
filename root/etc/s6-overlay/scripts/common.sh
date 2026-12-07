@@ -26,32 +26,86 @@ read_secret() {
     ' -- "${SECRETS_FILE}" "${key}"
 }
 
-# Create /config/secrets.json on first boot with a random database password and
-# session-signing secret. Both stay put across upgrades, so sessions survive a
-# container replacement and the database keeps working.
+# Create /config/secrets.json on first boot with a random database password,
+# session-signing secret and data encryption key. All three stay put across
+# upgrades, so sessions survive a container replacement, the database keeps
+# working and encrypted card data stays readable.
+#
+# The early return requires every generated secret, not just the first one: an
+# install that predates dataEncryptionKey has an authSecret and would otherwise
+# never be given the key. Existing values are never regenerated.
+#
+# That makes the first boot after an upgrade rewrite a file every existing
+# install depends on, so the write is atomic: a temporary file, fsynced, given
+# its owner and mode, then renamed over the original. A full disk or a kill
+# part-way leaves the old file whole, never an empty one that the next boot
+# would read as a fresh install and fill with a new database password and
+# authSecret.
+#
+# A file that exists but is not a JSON object is refused, never replaced:
+# regenerating it would lock the app out of its own database and make every
+# card encrypted under the old key unreadable. A missing or zero-length file is
+# the fresh-install path.
 ensure_secrets() {
-    if [[ -s "${SECRETS_FILE}" ]] && [[ -n "$(read_secret authSecret)" ]]; then
-        return 0
+    if [[ -s "${SECRETS_FILE}" ]]; then
+        if ! node -e '
+          const fs = require("node:fs");
+          try {
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            process.exit(data && typeof data === "object" && !Array.isArray(data) ? 0 : 1);
+          } catch { process.exit(1); }
+        ' -- "${SECRETS_FILE}"; then
+            echo "[secrets] ${SECRETS_FILE} is not valid JSON; refusing to start rather than replace the secrets it holds. Restore it from a copy, or move it aside to start over with new secrets (the database password and encryption key it held would be lost)." >&2
+            exit 1
+        fi
+        if [[ -n "$(read_secret authSecret)" ]] && [[ -n "$(read_secret dataEncryptionKey)" ]]; then
+            return 0
+        fi
     fi
 
     echo "[secrets] generating ${SECRETS_FILE}"
     node -e '
       const fs = require("node:fs");
+      const path = require("node:path");
       const crypto = require("node:crypto");
-      const file = process.argv[1];
+      const [file, uid, gid] = process.argv.slice(1);
+      const tmp = `${file}.tmp`;
+
+      // Missing or empty is a fresh install; anything else was checked above
+      // and must parse. Never fall back to {} on a parse error.
       let data = {};
-      try { data = JSON.parse(fs.readFileSync(file, "utf8")); } catch { data = {}; }
+      if (fs.existsSync(file) && fs.statSync(file).size > 0) {
+        data = JSON.parse(fs.readFileSync(file, "utf8"));
+      }
       if (!data.dbPassword) data.dbPassword = crypto.randomBytes(24).toString("base64url");
       if (!data.authSecret) data.authSecret = crypto.randomBytes(48).toString("base64url");
-      fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
-    ' -- "${SECRETS_FILE}"
+      if (!data.dataEncryptionKey) data.dataEncryptionKey = crypto.randomBytes(48).toString("base64url");
 
-    chown "${PUID:-99}:${PGID:-100}" "${SECRETS_FILE}"
-    chmod 600 "${SECRETS_FILE}"
+      // A leftover temporary file from an interrupted boot would keep its old
+      // mode through a plain open, so it goes first.
+      fs.rmSync(tmp, { force: true });
+      const fd = fs.openSync(tmp, "wx", 0o600);
+      try {
+        fs.writeSync(fd, JSON.stringify(data, null, 2) + "\n");
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.chownSync(tmp, Number(uid), Number(gid));
+      fs.chmodSync(tmp, 0o600);
+      fs.renameSync(tmp, file);
+      // The rename itself is durable only once the directory is synced.
+      const dir = fs.openSync(path.dirname(file), "r");
+      try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+    ' -- "${SECRETS_FILE}" "${PUID:-99}" "${PGID:-100}" || {
+        echo "[secrets] could not write ${SECRETS_FILE}; the previous file, if any, is unchanged" >&2
+        exit 1
+    }
 }
 
-# Resolve DATABASE_URL and AUTH_SECRET, then publish them to the rest of the
-# s6 supervision tree via the container environment directory.
+# Resolve DATABASE_URL, AUTH_SECRET and DATA_ENCRYPTION_KEY, then publish them
+# to the rest of the s6 supervision tree via the container environment
+# directory.
 export_runtime_env() {
     ensure_secrets
 
@@ -80,11 +134,26 @@ export_runtime_env() {
         export AUTH_SECRET
     fi
 
+    # An operator-supplied key wins, as AUTH_SECRET does. Compose passes an unset
+    # variable through as empty, which `-z` reads as absent.
+    if [[ -z "${DATA_ENCRYPTION_KEY:-}" ]]; then
+        DATA_ENCRYPTION_KEY="$(read_secret dataEncryptionKey)"
+        export DATA_ENCRYPTION_KEY
+    fi
+    # Refuse a short key here, at boot, rather than at first use: the card
+    # feature would otherwise just report itself unavailable. The value is never
+    # printed.
+    if [[ -n "${DATA_ENCRYPTION_KEY}" && ${#DATA_ENCRYPTION_KEY} -lt 32 ]]; then
+        echo "[env] DATA_ENCRYPTION_KEY is shorter than the 32-character minimum; set a longer one or leave it empty to have one generated" >&2
+        exit 1
+    fi
+
     # Publish to the container environment directory as well, so `docker exec`
     # sessions and any later service see the same values. Best-effort: each
     # service computes these itself, so this is a convenience, not a dependency.
     if mkdir -p /run/s6/container_environment 2>/dev/null; then
         printf '%s' "${DATABASE_URL}" > /run/s6/container_environment/DATABASE_URL || true
         printf '%s' "${AUTH_SECRET}" > /run/s6/container_environment/AUTH_SECRET || true
+        printf '%s' "${DATA_ENCRYPTION_KEY}" > /run/s6/container_environment/DATA_ENCRYPTION_KEY || true
     fi
 }

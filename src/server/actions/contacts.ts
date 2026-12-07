@@ -7,6 +7,7 @@ import { prisma } from "@/server/db/client";
 import { createLogger } from "@/server/log";
 import { recomputeContactActivity } from "@/server/services/contact-activity";
 import { sweepOrphanedAssociates } from "@/server/services/associates";
+import { removeMemberlessRecipients } from "@/server/services/cards";
 import {
   customFieldFailure,
   deleteCustomFieldValues,
@@ -459,7 +460,20 @@ export async function deleteContact(id: string): Promise<ActionResult> {
     // Before the contact, while its links still exist to say which associates
     // were in this person's life and no one else's.
     await sweepOrphanedAssociates(tx, ownerId, [id]);
+    // The same, for holiday cards: which cards this person is on has to be
+    // read before the delete cascades their memberships away. A card left
+    // addressed to nobody goes with them, in this transaction; one that still
+    // has a member stays.
+    const cardMemberships = await tx.cardRecipientMember.findMany({
+      where: { ownerId, contactId: id },
+      select: { recipientId: true },
+    });
     await tx.contact.delete({ where: { id } });
+    await removeMemberlessRecipients(
+      tx,
+      ownerId,
+      cardMemberships.map((row) => row.recipientId),
+    );
   });
 
   // Delete the row first: if unlink fails the only consequence is an orphan,

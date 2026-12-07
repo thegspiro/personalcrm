@@ -66,8 +66,8 @@ current password, and relies on the database uniqueness constraint; like
 confirmed, so a request in flight on a session a password change has just
 revoked cannot still move the sign-in address. Password
 changes reuse the signup strength and bcrypt helpers, preserve the current
-session, revoke every other session, and clear `privacyUnlockedAt` on the
-preserved session — which is also re-keyed, so copies of its cookie stop
+session, revoke every other session, and clear `privacyUnlockedAt` and the
+label page's `reauthenticatedAt` on the preserved session — which is also re-keyed, so copies of its cookie stop
 resolving. The write is conditional on the row still carrying the hash that was
 just confirmed, so of two changes racing only one applies: written blindly, the
 loser's session sweep ended the winner's newly issued session and left the
@@ -83,7 +83,7 @@ and explicitly exclude the current token hash.
 | `previewImport` | Reads a `.vcf` or `.csv` and says what would happen. Writes nothing. Flags rows that match somebody already here, and rows that repeat within the file itself |
 | `commitImport` | Writes the confirmed rows. Parses the file **again** rather than trusting what the browser sends back — the client chooses which rows, never what is in them, so nothing absent from the file can be written by a crafted request. Imported contacts are never private; activity columns are seeded through `contact-activity.ts` rather than written directly |
 | `exportAccount` | Returns the file rather than serving one. There is no route handler for it by design — a download the signed-in browser can assemble itself does not need one, and doing it this way keeps the export out of the service worker's fetch handling. Refuses outright while the privacy lock is closed over an account that holds anything private: every read here filters those rows, so an export built the same way would be a file that claims to be everything and silently is not |
-| `mergeDuplicate` | Folds one contact into another, permanently. Lock-gated. Takes a **side** per field, never a value — the server reads the answer off the record that was chosen, so a crafted request can at worst pick the other person's real answer. A date's precision travels with the date (invariant 8) |
+| `mergeDuplicate` | Folds one contact into another, permanently. Lock-gated. Takes a **side** per field, never a value — the server reads the answer off the record that was chosen, so a crafted request can at worst pick the other person's real answer. A date's precision travels with the date (invariant 8). Holiday card memberships move to the survivor |
 | `dismissDuplicate` | Records that two people are not the same, so the scan stops offering them. Lock-gated |
 | `startTwoFactorEnrolment` | Confirms the account password, then returns the key to show once. Refuses while a confirmed factor exists — re-enrolling is disabling and enrolling again, said explicitly |
 | `confirmTwoFactorEnrolment` | Proves the authenticator holds the same secret and returns the recovery codes. Until this succeeds nothing gates a sign-in |
@@ -100,7 +100,12 @@ and explicitly exclude the current token hash.
 `snoozeContact`, `deleteContact`, `setContactArchived`.
 
 `deleteContact` sweeps the contact's `CustomFieldValue` rows explicitly —
-`entityId` is not a foreign key, so nothing cascades.
+`entityId` is not a foreign key, so nothing cascades. In the same transaction it
+reads which holiday cards the person is on, deletes them, and then removes any
+card recipient left with no one on it (`removeMemberlessRecipients`), with its
+cards in every year. That sweep takes no privacy scope on purpose: counting
+members through a closed lock would read a recipient whose only remaining
+person is private as empty and delete it.
 
 `createContact` and `updateContact` accept an `avatar` file and `updateContact`
 a `removeAvatar` flag. The bytes are checked for being a whole JPEG, PNG or WebP
@@ -661,6 +666,64 @@ unlocked keeps the ids it listed, and closing the lock in another tab does not
 empty it, so the write is the only place that check can be made. See
 [privacy.md](privacy.md) for what the predicate admits.
 
+### Holiday cards — `actions/cards.ts`
+
+| Action | Notes |
+| --- | --- |
+| `createRecipientAction` | People as repeated `contactIds`, in order, 1 to 12. `envelopeName` and `greetingName` (up to 191) are suggested from the people when blank, falling back to shorter forms for a large card; a name that would still be blank is refused. `notes` up to 2,000; optional `cardTypeId` and `addressId` — with no `addressId`, a card whose people hold exactly one address between them is addressed to it. Returns the new id |
+| `updateRecipientAction` | By `id`. Present-key rule (below) for every field; `contactIds` replaces the people only when the form carries the key at least once. A present but empty name is refused, not blanked. A `cardTypeId` or `addressId` equal to the stored one is unchanged (not re-validated), so the form's re-sent address of someone just taken off the card saves, and the address is then cleared. `isActive` takes someone off the list without deleting their history |
+| `removeRecipientAction` | By `id`. Deletes the recipient and its cards in every year — explicit deletion |
+| `addHouseholdRecipientAction` | By `householdId`. One card for the household, members in its order, addressed to the household's one address if it has exactly one |
+| `startSeasonAction` | `year`. Gives every active recipient a card for that year, with the recipient's usual type unless that type has been turned off (then no type). Returns no count: the service's includes recipients the closed lock hides |
+| `saveSeasonMessageAction` | `year`, `cardTypeId`, `body` (up to 2,000). An empty `body` removes the message; an absent one is refused rather than read as empty |
+| `updateCardAction` | By `id`. `cardTypeId`, `personalNote`, `fromLine`, `skipped`, `sent`, `printed`, each only when present; a `cardTypeId` equal to the stored one is unchanged, even if that type has been turned off since. `printed: true` stamps the label printed only when it is not already (never re-stamps), `false` clears it; setting it by hand needs no password re-entry, since it reveals no address |
+| `saveCardSettingsAction` | `cardFromLine`, the return address (`returnLine1`, `returnLine2`, `returnCity`, `returnRegion`, `returnPostalCode`, `returnCountry`), `cardLabelWidthIn`, `cardLabelHeightIn` (1 to 8.5 inches), `cardLabelFont` (one of `LABEL_FONTS`, otherwise a field error on `cardLabelFont`) |
+| `confirmLabelAccessAction` | `currentPassword`. `confirmPasswordForOwner` (throttled like sign-in), and only on success `markReauthenticated`, which opens a ten-minute window on this session's row. A refusal is returned as that function gave it |
+| `markLabelsPrintedAction` | Repeated `cardIds`, 1 to 500. Refused with "Enter your password again to continue." unless this session re-entered the password within the window. Marks only visible, unskipped cards of the caller's own that are not yet printed — a reprint keeps its first date — and returns how many it newly marked |
+
+Each scopes by the session's owner and, where it names a person or a card,
+reads the privacy scope live and passes it to the service
+(`src/server/services/cards.ts`), which re-checks ownership and the lock
+inside its own transaction. An id that is another account's, hidden by the
+lock or nonexistent answers "That wasn't found." in every case. Without
+`DATA_ENCRYPTION_KEY` a write that needs it answers "Card data can't be saved
+because the encryption key isn't configured."; a request the service refuses
+after validation passed answers "Please check what you entered and try again."
+
+**The present-key rule.** A stored encrypted value that cannot be read — a
+different key, damage — is shown as unreadable and must never be overwritten
+unless the user chose to. So an action editing an existing row sends a field
+to the service only when its key is present in the `FormData`, and an absent
+field is never defaulted to empty; the pages leave out or disable the input
+for an unreadable value, and its ciphertext stays byte for byte as it was. A
+present but empty `notes`, `personalNote`, `fromLine` or `cardFromLine` clears
+the column to NULL; a present but empty `cardTypeId` or `addressId` clears the
+reference. `skipped` and `sent` are read as the `bool` helper reads them, but
+only when present, so a missing box is not a "no".
+
+The return address is one encrypted JSON value. When any of its six fields is
+present, all six are read — an absent one as empty — and the whole value is
+re-encrypted; all six empty stores NULL; none present leaves the column alone.
+Settings need the key only when `cardFromLine` or a return-address field is in
+the form, so the label size and font can be set without it. Nothing in a
+settings form is saved unless all of it validates.
+
+Four card actions read no privacy scope, each because it names no person or
+card the lock could be hiding:
+
+- `startSeasonAction` — the service takes none: a recipient the closed lock
+  hides still gets its card, which discloses nothing because every read of
+  cards goes through the recipient. It returns no count for the same reason.
+- `saveSeasonMessageAction` — a standard message belongs to a card type and a
+  year, not to anyone; nothing about it changes with the lock.
+- `saveCardSettingsAction` — the account's own from line, return address and
+  label setup.
+- `confirmLabelAccessAction` — it checks the account's password and marks this
+  session's row; the label page it opens still filters every card by the lock.
+
+`markLabelsPrintedAction` checks the re-entry window before it reads the
+privacy scope, so a session without a fresh password reads nothing at all.
+
 ### Customization
 
 | File | Actions |
@@ -672,7 +735,13 @@ empty it, so the write is the only place that check can be made. See
 
 `deleteTerm` refuses while the term is still referenced — the foreign keys
 would null the reference or cascade the row away. `setTermActive(false)` is the
-supported alternative. A relationship type keeps its reciprocal paired in both
+supported alternative. The guard counts every table that points at a term of
+that kind — for a card type, its recipients, its cards and its season messages;
+for a happening type, its happenings. It is deliberately not filtered by the
+lock. A card type is the exception: while the lock is closed its delete is
+refused before anything is counted, with "Unlock to delete a card type."
+whether or not anything uses it, because its filtered tally can read 0 while a
+hidden card uses it. A relationship type keeps its reciprocal paired in both
 directions, and `metadata` is not editable from the UI because family tiers and
 pipeline ordering are read from it by code.
 

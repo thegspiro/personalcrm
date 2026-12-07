@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestUser, hasTestDatabase, prisma, reset } from "./db";
 
 const state = vi.hoisted(() => ({ ownerId: "", enabled: true, unlocked: false }));
@@ -27,6 +27,7 @@ vi.mock("@/server/privacy/lock", () => ({
 }));
 
 const { exportAccount } = await import("@/server/actions/export");
+const { encryptField } = await import("@/server/crypto/data-encryption");
 
 /**
  * The shipped contact-method term, not one the test invents.
@@ -350,5 +351,262 @@ describe.skipIf(!hasTestDatabase)("account export", () => {
     const result = await exportAccount("json");
     expect(result.ok).toBe(true);
     expect(result.data!.content).toContain("123456789012");
+  });
+
+  describe("holiday cards", () => {
+    const KEY_A = "a".repeat(32);
+    const KEY_B = "b".repeat(32);
+    /** A stored value as `encryptField` writes it, anywhere in a text. */
+    const CIPHERTEXT = /d1\.[A-Za-z0-9+/=]{20,}/;
+    let savedKey: string | undefined;
+
+    beforeEach(() => {
+      savedKey = process.env.DATA_ENCRYPTION_KEY;
+      process.env.DATA_ENCRYPTION_KEY = KEY_A;
+    });
+
+    afterEach(() => {
+      if (savedKey === undefined) delete process.env.DATA_ENCRYPTION_KEY;
+      else process.env.DATA_ENCRYPTION_KEY = savedKey;
+    });
+
+    type Field = Parameters<typeof encryptField>[1]["field"];
+    const seal = (field: Field, text: string) => encryptField(text, { ownerId: state.ownerId, field });
+
+    /** Every encrypted column filled, so a leak anywhere has something to leak. */
+    async function fullCardAccount() {
+      const tom = await addContact({ firstName: "Tom", lastName: "Whitfield" });
+      const ann = await addContact({ firstName: "Ann", lastName: "Whitfield", isPrivate: true });
+      const home = await prisma.address.create({
+        data: { contactId: tom.id, line1: "1 Main St", city: "Falls Church" },
+      });
+      const type = await prisma.taxonomyTerm.findFirstOrThrow({
+        where: { ownerId: state.ownerId, kind: "CARD_TYPE", isActive: true },
+      });
+      const recipient = await prisma.cardRecipient.create({
+        data: {
+          ownerId: state.ownerId,
+          envelopeName: seal("cardRecipient.envelopeName", "The Whitfield Family"),
+          greetingName: seal("cardRecipient.greetingName", "Tom and Ann"),
+          notes: seal("cardRecipient.notes", "Moved in spring"),
+          cardTypeId: type.id,
+          addressId: home.id,
+        },
+      });
+      await prisma.cardRecipientMember.createMany({
+        data: [
+          { ownerId: state.ownerId, recipientId: recipient.id, contactId: ann.id, sortOrder: 1 },
+          { ownerId: state.ownerId, recipientId: recipient.id, contactId: tom.id, sortOrder: 0 },
+        ],
+      });
+      const season = await prisma.cardSeason.create({ data: { ownerId: state.ownerId, year: 2026 } });
+      const message = await prisma.cardSeasonMessage.create({
+        data: {
+          ownerId: state.ownerId,
+          seasonId: season.id,
+          cardTypeId: type.id,
+          body: seal("cardSeasonMessage.body", "Warmest wishes"),
+        },
+      });
+      const card = await prisma.card.create({
+        data: {
+          ownerId: state.ownerId,
+          seasonId: season.id,
+          recipientId: recipient.id,
+          cardTypeId: type.id,
+          cardTypeLabel: type.label,
+          personalNote: seal("card.personalNote", "Congrats on the baby"),
+          fromLine: seal("card.fromLine", "Love, the Whitfields"),
+        },
+      });
+      await prisma.userPreference.create({
+        data: {
+          userId: state.ownerId,
+          cardFromLine: seal("userPreference.cardFromLine", "With love, G"),
+          cardReturnAddress: seal(
+            "userPreference.cardReturnAddress",
+            JSON.stringify({
+              line1: "2 Oak Ave",
+              line2: null,
+              city: "Falls Church",
+              region: "VA",
+              postalCode: "22046",
+              country: "US",
+            }),
+          ),
+        },
+      });
+      return { tom, ann, home, type, recipient, season, message, card };
+    }
+
+    async function exported() {
+      const result = await exportAccount("json");
+      expect(result.ok).toBe(true);
+      return JSON.parse(result.data!.content);
+    }
+
+    /** Every string anywhere in a parsed JSON value. */
+    function strings(value: unknown): string[] {
+      if (typeof value === "string") return [value];
+      if (Array.isArray(value)) return value.flatMap(strings);
+      if (value && typeof value === "object") {
+        return Object.entries(value).flatMap(([key, inner]) => [key, ...strings(inner)]);
+      }
+      return [];
+    }
+
+    it("carries the card list with its text readable", async () => {
+      state.unlocked = true;
+      const { tom, ann, home, type, recipient, season, message, card } = await fullCardAccount();
+
+      const { account } = await exported();
+
+      expect(account.cards.recipients).toHaveLength(1);
+      const r = account.cards.recipients[0];
+      expect(r).toMatchObject({
+        id: recipient.id,
+        memberContactIds: [tom.id, ann.id],
+        envelopeName: "The Whitfield Family",
+        greetingName: "Tom and Ann",
+        notes: "Moved in spring",
+        cardTypeId: type.id,
+        addressId: home.id,
+        isActive: true,
+      });
+      expect(r).not.toHaveProperty("envelopeNameUnreadable");
+      // Every unencrypted column is carried; JSON turns the dates into ISO strings.
+      expect(account.cards.seasons).toEqual([
+        { id: season.id, year: 2026, createdAt: season.createdAt.toISOString() },
+      ]);
+      expect(account.cards.messages).toEqual([
+        {
+          id: message.id,
+          seasonId: season.id,
+          cardTypeId: type.id,
+          body: "Warmest wishes",
+          updatedAt: message.updatedAt.toISOString(),
+        },
+      ]);
+      expect(account.cards.cards[0]).toMatchObject({
+        id: card.id,
+        seasonId: season.id,
+        recipientId: recipient.id,
+        cardTypeLabel: type.label,
+        personalNote: "Congrats on the baby",
+        fromLine: "Love, the Whitfields",
+        labelPrintedAt: null,
+        sentAt: null,
+        skipped: false,
+        createdAt: card.createdAt.toISOString(),
+        updatedAt: card.updatedAt.toISOString(),
+      });
+      expect(account.cards.settings).toEqual({
+        fromLine: "With love, G",
+        returnAddress: {
+          line1: "2 Oak Ave",
+          line2: null,
+          city: "Falls Church",
+          region: "VA",
+          postalCode: "22046",
+          country: "US",
+        },
+      });
+    });
+
+    it("writes a value it cannot decrypt as null with a flag, never as ciphertext", async () => {
+      state.unlocked = true;
+      const { recipient } = await fullCardAccount();
+      // Written under another key: what an account looks like after the key
+      // was replaced instead of restored.
+      process.env.DATA_ENCRYPTION_KEY = KEY_B;
+      await prisma.cardRecipient.update({
+        where: { id: recipient.id },
+        data: { notes: seal("cardRecipient.notes", "Under the old key") },
+      });
+      await prisma.userPreference.update({
+        where: { userId: state.ownerId },
+        data: { cardReturnAddress: seal("userPreference.cardReturnAddress", "{}") },
+      });
+      process.env.DATA_ENCRYPTION_KEY = KEY_A;
+
+      const { account } = await exported();
+
+      const r = account.cards.recipients[0];
+      expect(r.notes).toBeNull();
+      expect(r.notesUnreadable).toBe(true);
+      expect(r.envelopeName).toBe("The Whitfield Family");
+      expect(account.cards.settings.returnAddress).toBeNull();
+      expect(account.cards.settings.returnAddressUnreadable).toBe(true);
+      expect(account.cards.settings).not.toHaveProperty("fromLineUnreadable");
+    });
+
+    it("puts no ciphertext anywhere in the file", async () => {
+      state.unlocked = true;
+      const { recipient } = await fullCardAccount();
+      process.env.DATA_ENCRYPTION_KEY = KEY_B;
+      await prisma.cardRecipient.update({
+        where: { id: recipient.id },
+        data: { greetingName: seal("cardRecipient.greetingName", "Unreadable now") },
+      });
+      process.env.DATA_ENCRYPTION_KEY = KEY_A;
+
+      const parsed = await exported();
+
+      expect(strings(parsed).filter((s) => s.startsWith("d1."))).toEqual([]);
+      expect(JSON.stringify(parsed)).not.toMatch(CIPHERTEXT);
+    });
+
+    it("takes the encrypted columns off the exported preference, and only those", async () => {
+      state.unlocked = true;
+      await fullCardAccount();
+
+      const { account } = await exported();
+
+      expect(account.preference).not.toHaveProperty("cardFromLine");
+      expect(account.preference).not.toHaveProperty("cardReturnAddress");
+      // Not encrypted, so they stay with the other preferences — and only there.
+      expect(account.preference).toHaveProperty("cardLabelWidthIn");
+      expect(account.preference).toHaveProperty("cardLabelHeightIn");
+      expect(account.preference.cardLabelFont).toBe("script");
+      expect(account.preference.timezone).toBe("America/New_York");
+      expect(Object.keys(account.cards.settings).sort()).toEqual(["fromLine", "returnAddress"]);
+    });
+
+    it("still refuses while the lock is closed, card text and all", async () => {
+      await fullCardAccount();
+
+      const result = await exportAccount("json");
+
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain("Unlock first");
+      expect(result.data).toBeUndefined();
+    });
+
+    it("says the cards are unavailable without the key, and exports everything else", async () => {
+      state.unlocked = true;
+      await fullCardAccount();
+      delete process.env.DATA_ENCRYPTION_KEY;
+
+      const result = await exportAccount("json");
+      expect(result.ok).toBe(true);
+      const { account } = JSON.parse(result.data!.content);
+
+      expect(account.cards).toEqual({ unavailable: "DATA_ENCRYPTION_KEY is not configured" });
+      expect(account.contacts.map((c: { firstName: string }) => c.firstName).sort()).toEqual(["Ann", "Tom"]);
+      expect(account.preference).not.toHaveProperty("cardFromLine");
+      expect(result.data!.content).not.toMatch(CIPHERTEXT);
+    });
+
+    it("leaves card data out of the spreadsheet, vCard and calendar", async () => {
+      state.unlocked = true;
+      await fullCardAccount();
+
+      for (const format of ["csv", "vcard", "ics"]) {
+        const content = (await exportAccount(format)).data!.content;
+        expect(content).not.toContain("Whitfield Family");
+        expect(content).not.toContain("Warmest wishes");
+        expect(content).not.toMatch(CIPHERTEXT);
+      }
+    });
   });
 });

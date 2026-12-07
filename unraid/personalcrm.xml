@@ -84,4 +84,8 @@
   <Config Name="External database URL" Target="DATABASE_URL" Default="" Mode=""
           Description="Optional. Leave empty to use the MariaDB built into this container. Set it to use your own server, e.g. mysql://user:password@192.168.1.10:3306/personalcrm"
           Type="Variable" Display="advanced" Required="false" Mask="true"/>
+
+  <Config Name="Data encryption key" Target="DATA_ENCRYPTION_KEY" Default="" Mode=""
+          Description="Optional. Leave empty and one is generated into the secrets file in appdata. To supply your own, use 32 or more random characters (openssl rand -base64 48); a shorter value stops the container at startup. It encrypts holiday card text: back it up apart from your database dumps, because losing it loses that text."
+          Type="Variable" Display="advanced" Required="false" Mask="true"/>
 </Container>

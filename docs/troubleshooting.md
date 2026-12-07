@@ -37,6 +37,33 @@ log names which:
 Warnings — a bad `TZ`, an unset `APP_URL`, plain `http` on a real hostname —
 are printed and startup continues.
 
+Two later steps also stop the boot with a message of their own:
+
+| Message | Fix |
+| --- | --- |
+| `[env] DATA_ENCRYPTION_KEY is shorter than the 32-character minimum` | The key you supplied is too short. Set one of 32 or more random characters (`openssl rand -base64 48`), or remove the variable so the container uses the one in `secrets.json`. Changing the key once cards exist makes their text unreadable; if you had one before, put that one back. |
+| `[secrets] /config/secrets.json is not valid JSON; refusing to start…` | The file was damaged — often a hand edit or a copy cut short. Restore it from a backup copy of `/config`. Do not just delete it unless you mean to start over: a new file has a new database password (the bundled database will refuse it), signs everyone out, and carries a new encryption key under which existing card text cannot be read. |
+
+## The Cards page says holiday cards are unavailable
+
+"Card data is encrypted, and this installation has no encryption key
+configured." The app has no usable `DATA_ENCRYPTION_KEY`: none is set, or it is
+shorter than 32 characters. The container always provides one — from
+`/config/secrets.json`, or your own variable, refusing a short one at boot — so
+this is usually the app run outside the container, as in development. Set
+`DATA_ENCRYPTION_KEY` in its environment to the key the cards were written
+with (`dataEncryptionKey` in `secrets.json`, if they came from the container)
+and restart. Nothing stored was changed while it was missing.
+
+## A card says "Can't be read with the current key"
+
+That value was written under a different `DATA_ENCRYPTION_KEY` — usually the
+key was changed, or a database was restored without the `secrets.json` it was
+written with. It is kept exactly as stored and never overwritten unless you
+type it in again. Put the original key back and restart, and every such value
+reads again; there is no other way to recover it. See
+[backup.md](backup.md#the-data-encryption-key).
+
 ## Signing in doesn't stick
 
 You enter the right password and land back on the login page, with nothing in

@@ -34,6 +34,25 @@ describe.skipIf(!hasTestDatabase)("merging two contacts", () => {
     return row.id;
   }
 
+  /**
+   * A card list entry with one member. The name columns hold ciphertext in the
+   * app; merge never reads them, so a placeholder stands in.
+   */
+  async function cardRecipient(contactId: string, addressId: string | null = null) {
+    const row = await prisma.cardRecipient.create({
+      data: {
+        ownerId,
+        envelopeName: "fixture-ciphertext",
+        greetingName: "fixture-ciphertext",
+        addressId,
+      },
+    });
+    await prisma.cardRecipientMember.createMany({
+      data: [{ recipientId: row.id, ownerId, contactId, sortOrder: 0 }],
+    });
+    return row.id;
+  }
+
   function merge(fields: MergeFields = {}) {
     return prisma.$transaction((tx) =>
       mergeContacts(tx, ownerId, { winnerId, loserId, fields }, {}),
@@ -175,6 +194,34 @@ describe.skipIf(!hasTestDatabase)("merging two contacts", () => {
 
       expect(await prisma.contact.count({ where: { id: loserId } })).toBe(0);
     });
+
+    it("moves the loser's places on holiday cards to the survivor", async () => {
+      const [mine, theirs] = await Promise.all([
+        cardRecipient(loserId),
+        cardRecipient(loserId),
+      ]);
+
+      expect((await merge()).ok).toBe(true);
+      const members = await prisma.cardRecipientMember.findMany({
+        where: { recipientId: { in: [mine, theirs] } },
+        select: { recipientId: true, contactId: true },
+      });
+      expect(members).toHaveLength(2);
+      expect(members.every((member) => member.contactId === winnerId)).toBe(true);
+    });
+
+    it("keeps a card mailed to the loser's address pointing at that address", async () => {
+      const address = await prisma.address.create({
+        data: { contactId: loserId, line1: "1 Road", city: "Town" },
+      });
+      const recipientId = await cardRecipient(loserId, address.id);
+
+      expect((await merge()).ok).toBe(true);
+      const recipient = await prisma.cardRecipient.findUniqueOrThrow({ where: { id: recipientId } });
+      expect(recipient.addressId).toBe(address.id);
+      const moved = await prisma.address.findUniqueOrThrow({ where: { id: address.id } });
+      expect(moved.contactId).toBe(winnerId);
+    });
   });
 
   describe("constraints that a straight repoint would violate", () => {
@@ -277,6 +324,18 @@ describe.skipIf(!hasTestDatabase)("merging two contacts", () => {
 
       expect((await merge()).ok).toBe(true);
       expect(await prisma.householdMember.count({ where: { householdId: household.id } })).toBe(1);
+    });
+
+    it("keeps one membership when both were on the same holiday card", async () => {
+      const recipientId = await cardRecipient(winnerId);
+      await prisma.cardRecipientMember.create({
+        data: { ownerId, recipientId, contactId: loserId, sortOrder: 1 },
+      });
+
+      expect((await merge()).ok).toBe(true);
+      const members = await prisma.cardRecipientMember.findMany({ where: { recipientId } });
+      expect(members.map((member) => [member.contactId, member.sortOrder])).toEqual([[winnerId, 0]]);
+      expect(await prisma.cardRecipient.count({ where: { id: recipientId } })).toBe(1);
     });
 
     it("drops a relationship between the two, which is now a person related to themselves", async () => {

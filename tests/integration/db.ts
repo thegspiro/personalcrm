@@ -25,6 +25,11 @@ export const prisma = new PrismaClient({
 
 /** Order matters only in that foreign key checks are off while we truncate. */
 const TABLES = [
+  "Card",
+  "CardSeasonMessage",
+  "CardSeason",
+  "CardRecipientMember",
+  "CardRecipient",
   "InteractionMention",
   "InteractionParticipant",
   "Plan",

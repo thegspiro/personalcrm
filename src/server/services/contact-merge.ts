@@ -14,16 +14,16 @@ type Tx = Prisma.TransactionClient;
  * losing record is deleted at the end; every row that pointed at it points at
  * the survivor first.
  *
- * Twenty-three tables carry a contact-shaped key, plus `CustomFieldValue`,
+ * Twenty-four tables carry a contact-shaped key, plus `CustomFieldValue`,
  * whose `entityId` is deliberately not a foreign key. They are handled here in
  * one explicit list rather than by anything clever, because the failure mode of
  * clever is silent: a relation nobody remembered is a relation whose rows go
  * over the cascade with the losing contact, and nobody finds out until they go
  * looking for a birthday that is not there any more.
  *
- * Seven of those tables carry a unique constraint that a straight repoint would
+ * Eight of those tables carry a unique constraint that a straight repoint would
  * violate — the same tag on both, the same interaction naming both, both in one
- * household. Each is moved only where the survivor does not already hold the
+ * household or on one holiday card. Each is moved only where the survivor does not already hold the
  * equivalent row, and the rest are dropped as the duplicates they now are.
  * Two more can become self-referential: a relationship *between* the two, and a
  * dismissal *of* the two, are meaningless afterwards and go.
@@ -145,6 +145,7 @@ export async function mergeContacts(
   await moveInteractionLinks(tx, winnerId, loserId);
   await moveLifeEventParticipants(tx, winnerId, loserId);
   await moveHouseholdMemberships(tx, winnerId, loserId);
+  await moveCardMemberships(tx, winnerId, loserId);
   await moveAssociates(tx, ownerId, winnerId, loserId);
   await moveRomanticProfile(tx, ownerId, winnerId, loserId);
   await moveDismissals(tx, ownerId, winnerId, loserId);
@@ -322,6 +323,32 @@ async function moveHouseholdMemberships(
     where: { contactId: loserId, householdId: { in: held.map((row) => row.householdId) } },
   });
   await tx.householdMember.updateMany({
+    where: { contactId: loserId },
+    data: { contactId: winnerId },
+  });
+}
+
+/**
+ * `@@id([recipientId, contactId])` — both on one card is one membership, and
+ * the survivor's place in the name order stands.
+ *
+ * A card's mailing address needs nothing here: it points at an `Address` row
+ * by id, and the loser's addresses move to the survivor in `moveSimple` with
+ * their ids unchanged, so the pointer still names the same address.
+ */
+async function moveCardMemberships(
+  tx: Tx,
+  winnerId: string,
+  loserId: string,
+): Promise<void> {
+  const held = await tx.cardRecipientMember.findMany({
+    where: { contactId: winnerId },
+    select: { recipientId: true },
+  });
+  await tx.cardRecipientMember.deleteMany({
+    where: { contactId: loserId, recipientId: { in: held.map((row) => row.recipientId) } },
+  });
+  await tx.cardRecipientMember.updateMany({
     where: { contactId: loserId },
     data: { contactId: winnerId },
   });

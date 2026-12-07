@@ -62,6 +62,24 @@ describe("taxonomy seeds", () => {
     }
   });
 
+  /**
+   * A card type's label is the greeting printed on the card, so the seeds are
+   * asserted exactly: three greetings, each with an icon and a colour so the
+   * settings list and the card filters render them like every other term.
+   */
+  it("card types are the three starting greetings", () => {
+    const seeds = TAXONOMY_SEEDS.CARD_TYPE;
+    expect(seeds.map((seed) => [seed.slug, seed.label])).toEqual([
+      ["merry-christmas", "Merry Christmas"],
+      ["happy-holidays", "Happy Holidays"],
+      ["happy-hanukkah", "Happy Hanukkah"],
+    ]);
+    for (const seed of seeds) {
+      expect(seed.icon, `${seed.slug} has no icon`).toBeTruthy();
+      expect(seed.color, `${seed.slug} has no colour`).toBeTruthy();
+    }
+  });
+
   it("significant moments cover formal milestones and personal memories", () => {
     const moments = TAXONOMY_SEEDS.LIFE_EVENT_TYPE;
     const slugs = moments.map((seed) => seed.slug);
