@@ -1,7 +1,9 @@
 # Deployment and operations
 
-The published image bundles MariaDB, so a normal deployment is **one container
-and one folder**.
+The image bundles MariaDB, so a normal deployment is **one container and one
+folder**. No image is published to a registry: every install builds it from
+this repository, straight from the GitHub URL — see
+[installing](install.md#there-is-no-published-image--you-build-it).
 
 > The step-by-step guides live alongside this file and are the place to start:
 > [installing](install.md), [first run](first-run.md), [backing up](backup.md),
@@ -11,12 +13,10 @@ and one folder**.
 
 ## Unraid (the intended path)
 
-Search **Personal CRM** in Community Applications, or add the template
-manually:
-
-```
-https://raw.githubusercontent.com/thegspiro/personalcrm/main/unraid/personalcrm.xml
-```
+Run it as a **Compose Manager** stack, which builds the image itself, or build
+`personalcrm:local` from the terminal and use the Docker template, which runs
+that name. Both are set out in [installing](install.md#unraid). It is not listed
+in Community Applications.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -33,12 +33,13 @@ Open the WebUI and create your account, then follow the welcome flow — see [fi
 ## Plain Docker
 
 ```bash
+docker build -t personalcrm:local https://github.com/thegspiro/personalcrm.git#main
 docker run -d --name personalcrm \
   -e PUID=99 -e PGID=100 -e TZ=America/New_York \
   -e APP_URL=http://localhost:3000 \
   -v /path/to/appdata:/config \
   -p 3000:3000 \
-  ghcr.io/thegspiro/personalcrm:latest
+  personalcrm:local
 ```
 
 ## Bring your own database
@@ -119,18 +120,21 @@ actually wrong — it is slow once `db/` is large.
 ## Upgrading
 
 ```bash
-docker pull ghcr.io/thegspiro/personalcrm:latest
+docker build --pull --no-cache -t personalcrm:local https://github.com/thegspiro/personalcrm.git#main
 # then recreate the container
 ```
 
-That is the whole procedure. Because `secrets.json` persists, sessions, the
+That is the whole procedure; [upgrading](upgrade.md) has it for Compose and the
+Unraid template, with a way back. `--no-cache` is what makes Docker fetch `main`
+again instead of reusing the last build's layers. Because `secrets.json` persists, sessions, the
 database and the data encryption key survive image replacement, and `init-migrate` applies any new
 migrations before the app is allowed to serve. New default taxonomy terms
 introduced by a release are backfilled onto existing accounts at boot, without
 overwriting anything you have renamed.
 
-**Before upgrading:** stop the container and copy `/config`. There is no
-automatic pre-upgrade dump.
+**Before upgrading:** stop the container, copy `/config`, and
+`docker tag personalcrm:local personalcrm:pre-upgrade` so the image you are
+leaving still exists. There is no automatic pre-upgrade dump.
 
 ## Health
 

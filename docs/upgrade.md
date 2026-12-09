@@ -1,16 +1,76 @@
 # Upgrading
 
-Pull a newer image and restart. Migrations are applied automatically at startup,
-so there is no separate step.
+Rebuild the image from `main` and replace the container. Migrations are applied
+automatically at startup, so there is no separate step. There is no published
+image to pull — see [install.md](install.md#there-is-no-published-image--you-build-it).
+
+**Back up first.** Migrations that change the schema cannot be undone by going
+back to an older image. Stop the container so the database files are copied at
+rest, and copy the whole appdata folder ([backup.md](backup.md)):
 
 ```bash
-docker pull ghcr.io/thegspiro/personalcrm:latest
-docker stop personalcrm && docker rm personalcrm
-# then re-run your original `docker run`, or on Unraid just hit Apply
+docker stop personalcrm
+cp -a /mnt/user/appdata/personalcrm /mnt/user/appdata/personalcrm-backup-$(date +%Y%m%d)
 ```
 
-Take a backup first — see [backup.md](backup.md). Migrations that change the
-schema cannot be undone by downgrading the image.
+If a folder of that name already exists, `cp` copies *into* it rather than
+failing, so pick a new name.
+
+Keep the image you are running under a second name, so you can go back to it:
+
+```bash
+docker tag personalcrm:local personalcrm:pre-upgrade
+```
+
+## Compose (including Unraid's Compose Manager)
+
+From the folder holding the compose file — on Unraid,
+`/boot/config/plugins/compose.manager/projects/<stack name>`:
+
+```bash
+docker compose -p personalcrm -f compose.yaml build --pull --no-cache
+docker compose -p personalcrm -f compose.yaml up -d --no-build
+```
+
+`--no-cache` matters: the build context is a URL, and without it Docker can
+reuse the layers from the last build and hand you the version you already have.
+Use the stack's own project and file names if yours differ.
+
+## Unraid Docker template, or plain `docker run`
+
+```bash
+docker build --pull --no-cache -t personalcrm:local https://github.com/thegspiro/personalcrm.git#main
+```
+
+Then replace the container. With the template, open the **Docker** tab, click
+the container, choose **Edit**, and click **Apply** without changing anything;
+Unraid recreates it from `personalcrm:local`. The Docker tab's update check
+cannot see a locally built image, so it never offers this itself. With plain
+Docker, `docker rm personalcrm` and re-run your original `docker run`.
+
+## Checking it worked
+
+```bash
+docker logs personalcrm 2>&1 | grep -E "migrations found|Applying migration|schema up to date"
+docker exec personalcrm curl -fsS http://127.0.0.1:3000/api/health
+```
+
+The health check reports `"status":"ok","database":"up"` once the app is
+serving. If the container stops instead, the log names the migration that
+failed — see [the first boot](#what-happens-on-the-first-boot-of-a-new-version).
+
+## Going back
+
+```bash
+docker stop personalcrm
+mv /mnt/user/appdata/personalcrm /mnt/user/appdata/personalcrm-failed
+cp -a /mnt/user/appdata/personalcrm-backup-YYYYMMDD /mnt/user/appdata/personalcrm
+docker tag personalcrm:pre-upgrade personalcrm:local
+```
+
+Then start the container again (`docker compose … up -d --no-build`, or **Apply**
+on Unraid). Restore the folder *and* the image together: the old image will not
+start against a database the new one has migrated.
 
 ## What survives, and why
 
@@ -68,6 +128,7 @@ created after the upgrade.
 ## Downgrading
 
 Only safe back to a version with the same schema. If you must go further back,
-restore the `/config` folder from a backup taken on that version. Pointing an
+restore the `/config` folder from a backup taken on that version, and run the
+image you tagged before upgrading ([going back](#going-back)). Pointing an
 older image at a newer database is not supported and will fail at startup rather
 than corrupt anything.

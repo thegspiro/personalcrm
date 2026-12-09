@@ -27,13 +27,19 @@ Working on it:
 
 ## Deploying
 
+No image is published to a registry yet, so every install builds one from this
+repository — Docker does it straight from the GitHub URL:
+
+```bash
+docker build -t personalcrm:local https://github.com/thegspiro/personalcrm.git#main
+```
+
 ### Unraid (recommended)
 
-Search **Personal CRM** in Community Applications, or add the template manually:
-
-```
-https://raw.githubusercontent.com/thegspiro/personalcrm/main/unraid/personalcrm.xml
-```
+Use a **Compose Manager** stack, which builds the image for you, or build it as
+above and add the [Docker template](unraid/personalcrm.xml), which runs
+`personalcrm:local`. It is not in Community Applications.
+[Installing](docs/install.md#unraid) walks through both.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -57,7 +63,7 @@ docker run -d --name personalcrm \
   -e APP_URL=http://localhost:3000 \
   -v /path/to/appdata:/config \
   -p 3000:3000 \
-  ghcr.io/thegspiro/personalcrm:latest
+  personalcrm:local
 ```
 
 ### Bring your own database
@@ -76,7 +82,7 @@ DATABASE_URL=mysql://user:password@dbhost:3306/personalcrm
 | --- | --- |
 | `db/` | MariaDB data directory |
 | `uploads/` | Contact avatars — back it up with the database |
-| `backups/` | Reserved for database dumps — nothing writes here yet, see [backing up](docs/backup.md) |
+| `backups/` | Daily compressed database dumps — see [backing up](docs/backup.md) |
 | `logs/` | MariaDB error log |
 | `secrets.json` | Generated on first boot — session signing key, database password and the key that encrypts holiday card text |
 
