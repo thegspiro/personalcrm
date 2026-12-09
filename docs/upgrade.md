@@ -5,16 +5,30 @@ automatically at startup, so there is no separate step. There is no published
 image to pull — see [install.md](install.md#there-is-no-published-image--you-build-it).
 
 **Back up first.** Migrations that change the schema cannot be undone by going
-back to an older image. Stop the container so the database files are copied at
-rest, and copy the whole appdata folder ([backup.md](backup.md)):
+back to an older image. Find the host folder mounted as `/config` — whatever
+you chose at install, not necessarily Unraid's default — and copy it with the
+container stopped, so the database files are copied at rest
+([backup.md](backup.md)):
 
 ```bash
+APPDATA=$(docker inspect personalcrm --format '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}')
+BACKUP="$APPDATA-backup-$(date +%Y%m%d-%H%M)"
+echo "appdata: $APPDATA  backup: $BACKUP"     # stop here if appdata is empty
 docker stop personalcrm
-cp -a /mnt/user/appdata/personalcrm /mnt/user/appdata/personalcrm-backup-$(date +%Y%m%d)
+[ -n "$APPDATA" ] && [ ! -e "$BACKUP" ] && cp -a "$APPDATA" "$BACKUP" && ls "$BACKUP"
 ```
 
-If a folder of that name already exists, `cp` copies *into* it rather than
-failing, so pick a new name.
+Go on only if the last line lists `db`, `secrets.json` and `uploads`. The
+`[ ! -e … ]` guard is there because `cp` into a folder that already exists
+copies *into* it rather than failing. Keep the shell open: going back uses the
+same two variables.
+
+**With an external database** (`DATABASE_URL` set), the database is not in that
+folder, so the copy does not capture it. Take a dump of it too, with the
+container still stopped, using that server's own tools — and restore it when
+going back ([restoring a dump](backup.md#restore-a-sql-dump)). Rolling back the
+appdata and image alone leaves that database on the new schema, which the old
+image refuses.
 
 Keep the image you are running under a second name, so you can go back to it:
 
@@ -61,16 +75,24 @@ failed — see [the first boot](#what-happens-on-the-first-boot-of-a-new-version
 
 ## Going back
 
+With `APPDATA` and `BACKUP` set as in the backup step (set them by hand if the
+shell is gone):
+
 ```bash
 docker stop personalcrm
-mv /mnt/user/appdata/personalcrm /mnt/user/appdata/personalcrm-failed
-cp -a /mnt/user/appdata/personalcrm-backup-YYYYMMDD /mnt/user/appdata/personalcrm
+mv "$APPDATA" "$APPDATA-failed" && cp -a "$BACKUP" "$APPDATA"
 docker tag personalcrm:pre-upgrade personalcrm:local
 ```
 
-Then start the container again (`docker compose … up -d --no-build`, or **Apply**
-on Unraid). Restore the folder *and* the image together: the old image will not
-start against a database the new one has migrated.
+An external database is restored from its own dump at this point.
+
+Then **recreate** the container, so it runs the restored image:
+`docker compose … up -d --no-build`, or **Edit → Apply** on Unraid. With plain
+Docker, `docker rm personalcrm` and re-run your original `docker run` —
+`docker start` would bring back the container built from the new image, which
+would migrate the restored database forward again. Restore the folder *and* the
+image together: the old image will not start against a database the new one has
+migrated.
 
 ## What survives, and why
 

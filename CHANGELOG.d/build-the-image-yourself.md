@@ -14,7 +14,11 @@
 - **Upgrading now keeps a way back.** The upgrade guide tags the running image
   as `personalcrm:pre-upgrade` before rebuilding, and restores it together with
   the appdata backup, since an older image will not start on a database the new
-  one has migrated. It also warns that `cp` into an existing backup folder nests
-  the copy instead of failing.
+  one has migrated. The backup and the way back both read the real `/config`
+  folder from the container instead of assuming Unraid's default, refuse to
+  copy into a folder that already exists (`cp` would nest the copy rather than
+  fail), and say that an external database needs its own dump. Going back now
+  recreates the container, because `docker start` would bring back the upgraded
+  one and migrate the restored database forward again.
 - **The README no longer says nothing writes to `backups/`.** The daily dump has
   written there for some time.
