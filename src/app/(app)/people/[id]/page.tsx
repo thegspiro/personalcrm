@@ -42,7 +42,7 @@ import { calendarDateInTz, comparePlainDates, plainDateFromDb, plainDateKey } fr
 import { recentMilestones } from "@/lib/life-events";
 import { readReminderPolicy } from "@/lib/reminders";
 import { cadenceMessage } from "@/lib/format";
-import { cadenceStatus, daysSinceLastInteraction, daysUntilTouch } from "@/lib/cadence";
+import { cadenceStatus, daysUntilTouch, lastContactLabel } from "@/lib/cadence";
 import { displayName } from "@/lib/utils";
 import { getUpcomingDates } from "@/server/queries/dashboard";
 import { UpcomingDatesWidget } from "@/components/dashboard/widgets";
@@ -210,7 +210,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   const familyTermIds = new Set(familyTypes.map((term) => term.id));
 
   const today = calendarDateInTz(new Date(), timezone);
-  const daysSince = daysSinceLastInteraction(contact.lastInteractionAt, timezone);
+  const lastContact = lastContactLabel(contact.lastInteractionAt, timezone);
   const birthday = projectContactBirthday(contact);
 
   // Mapped once and shared: the summary above the timeline and the full section
@@ -277,13 +277,15 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
             status: cadenceStatus(contact.nextTouchAt, timezone),
             message: cadenceMessage(daysUntilTouch(contact.nextTouchAt, timezone)),
             lastSeen:
-              daysSince === null
+              lastContact === null
                 ? null
-                : daysSince === 0
-                  ? "Spoke today"
-                  : daysSince === 1
-                    ? "Spoke yesterday"
-                    : `Last spoke ${daysSince} days ago`,
+                : lastContact.together
+                  ? // Something with an end date is under way, so the last
+                    // contact is its end — a day that has not come yet.
+                    `Together ${lastContact.text}`
+                  : lastContact.days <= 1
+                    ? `Spoke ${lastContact.text}`
+                    : `Last spoke ${lastContact.text}`,
           }}
           interactionTypes={terms.INTERACTION_TYPE}
           contacts={contactOptions}
@@ -399,6 +401,9 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
                 id: entry.id,
                 sequence: entry.sequence,
                 occurredAt: entry.interaction.occurredAt,
+                endsOn: entry.interaction.endsOn
+                  ? plainDateKey(plainDateFromDb(entry.interaction.endsOn))
+                  : null,
                 venue: entry.venue,
                 city: entry.city,
                 whoPaid: entry.whoPaid,

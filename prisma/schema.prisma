@@ -600,6 +600,14 @@ model Interaction {
   ownerId         String
   typeId          String?
   occurredAt      DateTime
+  /// The last day of something that ran past the day it started — a trip, a
+  /// weekend away. A calendar day in the account's timezone, not an instant;
+  /// null for the single moment nearly every interaction is, and always later
+  /// than the day `occurredAt` falls on. Once the interaction has started, the
+  /// end of this day is what `recomputeContactActivity` counts as the last
+  /// contact, so the keep-in-touch clock runs from when you parted rather than
+  /// from when you set off.
+  endsOn          DateTime?    @db.Date
   durationMinutes Int?
   title           String?      @db.VarChar(191)
   notes           String?      @db.Text

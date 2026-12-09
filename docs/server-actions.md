@@ -125,6 +125,15 @@ backdating and deletion cannot corrupt a cadence. `updateInteraction` recomputes
 for the people it *removed* as well as the ones it kept — a contact dropped from
 an interaction must not keep a last-contact date from a meeting they were not at.
 
+Both writes read an optional `endsOn` (`YYYY-MM-DD`) through `resolveEndsOn`
+(`src/lib/interaction-span.ts`), as do `createDateEntry`, `updateDateEntry` and
+`confirmQuickAdd`. Blank is no end, and so is an end on the start day; an
+unreadable one, one before the start, or one more than 366 days after it is
+**refused** rather than dropped, because it moves a reminder. On the two update
+actions a form that does not carry the field at all keeps the stored end, and
+one that sends it blank removes it — unlike `durationMinutes`, which an absent
+field clears. The kept end is still checked against the start being saved.
+
 Both `updateInteraction` and `loadInteractionForEdit` filter through
 `interactionPrivacyWhere`, so an id hidden behind a closed lock can be neither
 read back into a form nor written to by guessing at it. `typeId` is checked
@@ -529,7 +538,7 @@ first noticed it rather than starting over.
 
 | Action | Notes |
 | --- | --- |
-| `interpretQuickAdd` | Parses a line **locally**; optionally asks a model when assistance is on and no named contact is private. Returns a proposal, writes nothing |
+| `interpretQuickAdd` | Parses a line **locally**; optionally asks a model when assistance is on and no named contact is private. Returns a proposal, writes nothing. A range of days ("3-10 Dec", "Friday to Sunday") is proposed as a start and an end; a range of hours is one day. The range is only ever the local reading — the model is asked for one day, and an end is dropped when the model disagrees about the start |
 | `confirmQuickAdd` | Writes what you approved, through the same activity machinery as any other log |
 | `searchPalette` | ⌘K search, through the same privacy filter as every other read |
 

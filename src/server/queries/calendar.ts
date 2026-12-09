@@ -289,13 +289,21 @@ export async function getCalendarEntries(
       prisma.interaction.findMany({
         where: {
           ownerId,
-          occurredAt: { gte: fromInstant, lt: toInstant },
+          // Started inside the window, or started before it and still
+          // running into it: a trip that began on the 28th belongs on the
+          // first squares of the next month too. No reach-back is needed the
+          // way a happening needs one — `endsOn` is always a whole day.
+          OR: [
+            { occurredAt: { gte: fromInstant, lt: toInstant } },
+            { occurredAt: { lt: fromInstant }, endsOn: { gte: plainDateToDb(window.from) } },
+          ],
           ...interactionPrivacyWhere(scope),
         },
         select: {
           id: true,
           title: true,
           occurredAt: true,
+          endsOn: true,
           participants: {
             // Same requirement as the happening above, one level down:
             // `InteractionParticipant.contact` is required on the same
@@ -488,6 +496,33 @@ export async function getCalendarEntries(
 
   for (const interaction of interactionRows) {
     const day = calendarDateInTz(interaction.occurredAt, timezone);
+    const lastDay = interaction.endsOn ? plainDateFromDb(interaction.endsOn) : null;
+
+    if (lastDay && diffPlainDays(day, lastDay) > 0) {
+      // One that ran past its first day goes on every day it covers that the
+      // window shows, clamped at both ends exactly as a happening is above.
+      // The id carries `@<day>` like every other expanded kind, so
+      // `entryRowKey` still recovers the row. Only the first day keeps the
+      // time: that is when it started, and the days after have none.
+      const first = diffPlainDays(window.from, day) >= 0 ? day : window.from;
+      const last = diffPlainDays(lastDay, window.to) >= 0 ? lastDay : window.to;
+      for (let cursor = first; diffPlainDays(cursor, last) >= 0; cursor = addPlainDays(cursor, 1)) {
+        const starts = diffPlainDays(day, cursor) === 0;
+        byKind.interaction.push({
+          id: `interaction:${interaction.id}@${plainDateKey(cursor)}`,
+          kind: "interaction",
+          day: cursor,
+          title: interaction.title ?? "Caught up",
+          href: "/timeline",
+          contact: interaction.participants[0]?.contact ?? null,
+          minute: starts ? zonedMinuteOfDay(interaction.occurredAt, timezone) : null,
+          durationMinutes: null,
+          note: starts ? null : "ongoing",
+        });
+      }
+      continue;
+    }
+
     // Belt and braces: the SQL bound was resolved in this same timezone, so
     // this should never exclude anything. It costs nothing and it is the check
     // that would catch a bound computed against the wrong zone.

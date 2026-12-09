@@ -1,0 +1,19 @@
+-- Rollback for 20261209120000_add_interaction_ends_on.
+--
+-- Not run by Prisma; run it by hand with
+-- `npx prisma db execute --schema prisma/schema.prisma --file <this file>`, and only
+-- against a database that has already applied the migration. Then delete the
+-- migration's row from `_prisma_migrations` and deploy the previous release.
+--
+-- Loses the end date of every interaction that has one. The interactions
+-- themselves stay, each as the single moment it started at.
+--
+-- It does not put last-contact dates back. A contact whose latest interaction
+-- had an end date keeps a `lastInteractionAt` and `nextTouchAt` counted from
+-- that end until something next recomputes them — logging, editing or deleting
+-- any interaction with that person does. Nothing is wrong in the meantime
+-- except that their next reminder is later than the previous release would
+-- have worked out.
+--
+-- Take a dump before rolling back if the end dates matter — see docs/backup.md.
+ALTER TABLE `Interaction` DROP COLUMN `endsOn`;

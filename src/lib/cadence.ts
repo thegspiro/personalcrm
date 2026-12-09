@@ -4,6 +4,7 @@
  * and the contact page all agree on what "overdue" means.
  */
 import { addPlainDays, calendarDateInTz, diffPlainDays, MS_PER_DAY, zonedStartOfDay } from "./dates";
+import { formatPartialDate } from "./date-precision";
 
 export type CadenceStatus = "none" | "ok" | "due-soon" | "overdue";
 
@@ -83,6 +84,38 @@ export function daysSinceLastInteraction(
     calendarDateInTz(lastInteractionAt, timeZone),
     calendarDateInTz(now, timeZone),
   );
+}
+
+/**
+ * How the last contact reads: "today", "yesterday", "12 days ago" — or
+ * "until Dec 10" while something with an end date is still under way.
+ *
+ * The last case is why this is one function rather than arithmetic at each
+ * call site. An interaction with an end date counts from that end as soon as
+ * it has started, so for the length of a trip the last contact is a day that
+ * has not come yet; subtracting it from now gives a negative number of days,
+ * which every label that did its own sum would have printed. `together` says
+ * which case it is, so a caller can word the sentence around it.
+ */
+export function lastContactLabel(
+  lastInteractionAt: Date | null | undefined,
+  timeZone: string,
+  now: Date = new Date(),
+): { days: number; together: boolean; text: string } | null {
+  if (!lastInteractionAt) return null;
+  const today = calendarDateInTz(now, timeZone);
+  const last = calendarDateInTz(lastInteractionAt, timeZone);
+  const days = diffPlainDays(last, today);
+  if (days < 0) {
+    const precision = last.year === today.year ? "MONTH_DAY" : "DAY";
+    return {
+      days,
+      together: true,
+      text: `until ${formatPartialDate(last, precision, { short: true })}`,
+    };
+  }
+  const text = days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+  return { days, together: false, text };
 }
 
 /**

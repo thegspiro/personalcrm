@@ -29,7 +29,8 @@ import {
   writeInteractionAssociateMentions,
   type InteractionAssociateMention,
 } from "@/server/services/associates";
-import { calendarDateInTz, plainDateToDb } from "@/lib/dates";
+import { calendarDateInTz, plainDateFromDb, plainDateKey, plainDateToDb } from "@/lib/dates";
+import { resolveEndsOn } from "@/lib/interaction-span";
 import { isConcurrentRowChange } from "@/lib/db-errors";
 import { displayName } from "@/lib/utils";
 import { listContactOptions } from "@/server/queries/contacts";
@@ -229,6 +230,9 @@ export async function createInteraction(
   const typeId = await ownedTypeId(ownerId, form);
   if (typeId === undefined) return fail("Unknown interaction type.");
 
+  const ends = resolveEndsOn(str(form, "endsOn"), parsed.data.occurredAt, timezone);
+  if (!ends.ok) return fail(ends.error);
+
   const sentiment = num(form, "sentiment");
   const duration = num(form, "durationMinutes");
   const requestedMentions = [...new Set(strList(form, "mentionedContactIds"))]
@@ -252,6 +256,7 @@ export async function createInteraction(
         ownerId,
         typeId,
         occurredAt: parsed.data.occurredAt,
+        endsOn: ends.endsOn ? plainDateToDb(ends.endsOn) : null,
         title: parsed.data.title ?? null,
         notes: parsed.data.notes ?? null,
         location: str(form, "location") ?? null,
@@ -313,7 +318,12 @@ export async function updateInteraction(form: FormData): Promise<ActionResult> {
   const scope = await privacyScope();
   const existing = await prisma.interaction.findFirst({
     where: { id, ownerId, ...interactionPrivacyWhere(scope) },
-    select: { id: true, participants: { select: { contactId: true } }, dateEntry: { select: { id: true } } },
+    select: {
+      id: true,
+      endsOn: true,
+      participants: { select: { contactId: true } },
+      dateEntry: { select: { id: true } },
+    },
   });
   if (!existing) return fail("Interaction not found.");
 
@@ -336,6 +346,23 @@ export async function updateInteraction(form: FormData): Promise<ActionResult> {
 
   const typeId = await ownedTypeId(ownerId, form);
   if (typeId === undefined) return fail("Unknown interaction type.");
+
+  // A form that does not carry the field at all keeps the end it has, rather
+  // than clearing it the way an absent `durationMinutes` is cleared below: an
+  // end date moves a reminder, so a caller that never rendered the box must
+  // not be able to wipe it by saving a title. Present and blank is the way to
+  // remove one. Either way the result is checked against the start being
+  // saved, so moving the start past a kept end is refused, not stored.
+  const ends = resolveEndsOn(
+    form.has("endsOn")
+      ? str(form, "endsOn")
+      : existing.endsOn
+        ? plainDateKey(plainDateFromDb(existing.endsOn))
+        : undefined,
+    parsed.data.occurredAt,
+    timezone,
+  );
+  if (!ends.ok) return fail(ends.error);
 
   const sentiment = num(form, "sentiment");
   const duration = num(form, "durationMinutes");
@@ -363,6 +390,7 @@ export async function updateInteraction(form: FormData): Promise<ActionResult> {
         data: {
           typeId,
           occurredAt: parsed.data.occurredAt,
+          endsOn: ends.endsOn ? plainDateToDb(ends.endsOn) : null,
           title: parsed.data.title ?? null,
           notes: parsed.data.notes ?? null,
           location: str(form, "location") ?? null,
@@ -427,6 +455,8 @@ export interface InteractionForEdit {
   id: string;
   typeId: string | null;
   occurredAt: string;
+  /** `YYYY-MM-DD`, the last day of an interaction that ran past its first. */
+  endsOn: string | null;
   title: string | null;
   notes: string | null;
   location: string | null;
@@ -490,6 +520,7 @@ export async function loadInteractionForEdit(
       id: true,
       typeId: true,
       occurredAt: true,
+      endsOn: true,
       title: true,
       notes: true,
       location: true,
@@ -542,6 +573,7 @@ export async function loadInteractionForEdit(
     id: interaction.id,
     typeId: interaction.typeId,
     occurredAt: interaction.occurredAt.toISOString(),
+    endsOn: interaction.endsOn ? plainDateKey(plainDateFromDb(interaction.endsOn)) : null,
     title: interaction.title,
     notes: interaction.notes,
     location: interaction.location,

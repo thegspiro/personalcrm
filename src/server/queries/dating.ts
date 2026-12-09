@@ -332,6 +332,7 @@ export async function listDateEntries(ownerId: string, contactId: string) {
         select: {
           id: true,
           occurredAt: true,
+          endsOn: true,
           notes: true,
           sentiment: true,
           isPrivate: true,

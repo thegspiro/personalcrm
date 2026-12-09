@@ -76,6 +76,89 @@ describe.skipIf(!hasTestDatabase)("calendar", () => {
     expect(found[0].day).toEqual({ year: 2026, month: 4, day: 11 });
   });
 
+  it("puts an interaction with an end date on every day it covers", async () => {
+    const friend = await makeContact("Marcus");
+    const trip = await prisma.interaction.create({
+      data: {
+        ownerId,
+        title: "Lake house",
+        occurredAt: zonedTimeOfDay({ year: 2026, month: 3, day: 5 }, 18 * 60, TZ),
+        endsOn: plainDateToDb({ year: 2026, month: 3, day: 8 }),
+        participants: { create: [{ contactId: friend.id }] },
+      },
+    });
+
+    const found = (await entries()).filter((entry) => entry.kind === "interaction");
+    expect(found.map((entry) => entry.day.day)).toEqual([5, 6, 7, 8]);
+    // The first day keeps the time it started; the rest are simply ongoing.
+    expect(found.map((entry) => entry.minute)).toEqual([18 * 60, null, null, null]);
+    expect(found.map((entry) => entry.note)).toEqual([null, "ongoing", "ongoing", "ongoing"]);
+    // Unique per square, and every one still names the row it came from.
+    expect(new Set(found.map((entry) => entry.id)).size).toBe(4);
+    expect(found.every((entry) => entry.id.startsWith(`interaction:${trip.id}@`))).toBe(true);
+  });
+
+  it("shows the days of a trip that began before the window and clamps one that outruns it", async () => {
+    const friend = await makeContact("Marcus");
+    await prisma.interaction.create({
+      data: {
+        ownerId,
+        title: "Began in February",
+        occurredAt: zonedTimeOfDay({ year: 2026, month: 2, day: 26 }, 9 * 60, TZ),
+        endsOn: plainDateToDb({ year: 2026, month: 3, day: 2 }),
+        participants: { create: [{ contactId: friend.id }] },
+      },
+    });
+    await prisma.interaction.create({
+      data: {
+        ownerId,
+        title: "Runs into April",
+        occurredAt: zonedTimeOfDay({ year: 2026, month: 4, day: 10 }, 9 * 60, TZ),
+        endsOn: plainDateToDb({ year: 2026, month: 4, day: 20 }),
+        participants: { create: [{ contactId: friend.id }] },
+      },
+    });
+    // Over before the window opens: not this grid's business at all.
+    await prisma.interaction.create({
+      data: {
+        ownerId,
+        title: "Long gone",
+        occurredAt: zonedTimeOfDay({ year: 2026, month: 2, day: 10 }, 9 * 60, TZ),
+        endsOn: plainDateToDb({ year: 2026, month: 2, day: 14 }),
+        participants: { create: [{ contactId: friend.id }] },
+      },
+    });
+
+    const found = (await entries()).filter((entry) => entry.kind === "interaction");
+    const daysOf = (title: string) =>
+      found.filter((entry) => entry.title === title).map((entry) => `${entry.day.month}/${entry.day.day}`);
+
+    expect(daysOf("Began in February")).toEqual(["3/1", "3/2"]);
+    // None of the visible days is the one it started on, so none carries a time.
+    expect(found.filter((entry) => entry.title === "Began in February").every((entry) => entry.minute === null)).toBe(true);
+    expect(daysOf("Runs into April")).toEqual(["4/10", "4/11"]);
+    expect(daysOf("Long gone")).toEqual([]);
+  });
+
+  it("hides a private trip on every day it covers while the lock is closed", async () => {
+    const friend = await makeContact("Marcus");
+    await prisma.interaction.create({
+      data: {
+        ownerId,
+        title: "Private weekend",
+        isPrivate: true,
+        occurredAt: zonedTimeOfDay({ year: 2026, month: 2, day: 27 }, 9 * 60, TZ),
+        endsOn: plainDateToDb({ year: 2026, month: 3, day: 3 }),
+        participants: { create: [{ contactId: friend.id }] },
+      },
+    });
+
+    state.locked = true;
+    expect((await entries()).filter((entry) => entry.kind === "interaction")).toHaveLength(0);
+    state.locked = false;
+    expect((await entries()).filter((entry) => entry.kind === "interaction")).toHaveLength(3);
+  });
+
   it("leaves out the first local moment after the window closes", async () => {
     const friend = await makeContact("Marcus");
     await prisma.interaction.create({

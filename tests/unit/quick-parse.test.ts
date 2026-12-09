@@ -171,6 +171,37 @@ describe("dates", () => {
     expect(result.dateText).toBe("yesterday");
   });
 
+  it("reads a range of days as a start and an end", () => {
+    const result = parse("trip with Sarah 3-10 Feb");
+    expect(result.contacts.map((m) => m.contact.id)).toEqual(["sarah"]);
+    expect(result.date).toEqual({ year: 2026, month: 2, day: 3 });
+    expect(result.endDate).toEqual({ year: 2026, month: 2, day: 10 });
+    expect(result.dateText).toBe("3-10 Feb");
+  });
+
+  it("reads a range that is spelled out, and one that crosses a month", () => {
+    expect(parse("hiking with Priya from last Friday to Sunday")).toMatchObject({
+      date: { year: 2026, month: 3, day: 6 },
+      endDate: { year: 2026, month: 3, day: 8 },
+    });
+    expect(parse("trip with Marcus Feb 27 - Mar 2")).toMatchObject({
+      date: { year: 2026, month: 2, day: 27 },
+      endDate: { year: 2026, month: 3, day: 2 },
+    });
+  });
+
+  it("gives a single day no end", () => {
+    expect(parse("coffee with Sarah yesterday").endDate).toBeNull();
+    expect(parse("coffee with Sarah").endDate).toBeNull();
+  });
+
+  it("does not turn a range of hours into a range of days", () => {
+    // "10-11am" is a range to the date reader as well, inside one morning.
+    const result = parse("call with Priya 10-11am yesterday");
+    expect(result.date).toEqual({ year: 2026, month: 3, day: 10 });
+    expect(result.endDate).toBeNull();
+  });
+
   it("reads a bare weekday as the one just gone", () => {
     // Backfilling is about the past — a bare "Monday" is not next Monday.
     const result = parse("call with Priya Monday");

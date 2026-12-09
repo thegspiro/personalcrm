@@ -40,6 +40,11 @@ export interface TimelineEntry {
   precision: DatePrecision;
   /** Present for interactions, which happen at a time rather than on a day. */
   occurredAt?: Date;
+  /**
+   * Interactions only: the last day of one that ran past its first — a trip.
+   * The entry still sorts and reads by its start; this is shown beside it.
+   */
+  endsOn?: PlainDate | null;
   title: string;
   detail?: string | null;
   /** True when this hasn't happened yet — a planned dinner, say. */
@@ -381,6 +386,7 @@ function interactionEntry(row: InteractionRow, timezone: string, now: Date): Tim
     date: calendarDateInTz(row.occurredAt, timezone),
     precision: "DAY",
     occurredAt: row.occurredAt,
+    endsOn: row.endsOn ? plainDateFromDb(row.endsOn) : null,
     title: row.title ?? row.type?.label ?? "Interaction",
     detail: row.notes,
     upcoming: row.occurredAt > now,
