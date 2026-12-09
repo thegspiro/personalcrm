@@ -152,6 +152,16 @@ export function LogInteractionSheet({
 
             <DateTimeField name="occurredAt" label="When" defaultValue={defaultOccurredAt} />
 
+            {/* A native date input, not `DateField`: it has to be clearable,
+                and uncontrolled so this form's `reset()` empties it. */}
+            <Field
+              label="Ends (optional)"
+              htmlFor="endsOn"
+              hint="For a trip or a weekend away. Your next reminder counts from this day."
+            >
+              <Input id="endsOn" name="endsOn" type="date" />
+            </Field>
+
             <Field label="Title" htmlFor="title">
               <Input id="title" name="title" placeholder="Coffee at Northside" />
             </Field>

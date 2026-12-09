@@ -18,6 +18,8 @@ import { resolveLocation } from "@/server/services/locations";
 import { closePlanAsInteraction } from "@/server/services/plans";
 import { sweepWithheldInteractionNotes } from "@/server/services/associates";
 import { readLoveLanguages } from "@/lib/love-languages";
+import { plainDateFromDb, plainDateKey, plainDateToDb } from "@/lib/dates";
+import { resolveEndsOn } from "@/lib/interaction-span";
 import { profileLinksSchema, type ProfileLink } from "@/lib/profile-links";
 import {
   type ActionResult,
@@ -325,12 +327,14 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
   const blocked = await guard();
   if (blocked) return fail(blocked);
 
-  const { ownerId } = await owner();
+  const { ownerId, timezone } = await owner();
   const contactId = str(form, "contactId");
   if (!contactId) return fail("Missing contact.");
   if (!(await assertOwned(ownerId, contactId))) return fail("Contact not found.");
 
   const occurredAt = instant(form, "occurredAt") ?? new Date();
+  const ends = resolveEndsOn(str(form, "endsOn"), occurredAt, timezone);
+  if (!ends.ok) return fail(ends.error);
   const dateType = await findTermBySlug(ownerId, "INTERACTION_TYPE", "date");
   const cost = num(form, "cost");
   const venue = str(form, "venue");
@@ -356,6 +360,7 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
         ownerId,
         typeId: dateType?.id ?? null,
         occurredAt,
+        endsOn: ends.endsOn ? plainDateToDb(ends.endsOn) : null,
         title: venue ? `Date — ${venue}` : "Date",
         notes: str(form, "notes") ?? null,
         location: venue ?? null,
@@ -426,17 +431,34 @@ export async function updateDateEntry(form: FormData): Promise<ActionResult> {
   const blocked = await guard();
   if (blocked) return fail(blocked);
 
-  const { ownerId } = await owner();
+  const { ownerId, timezone } = await owner();
   const id = str(form, "id");
   if (!id) return fail("Missing date.");
 
   const existing = await prisma.dateEntry.findFirst({
     where: { id, ownerId },
-    select: { id: true, contactId: true, interactionId: true },
+    select: {
+      id: true,
+      contactId: true,
+      interactionId: true,
+      interaction: { select: { occurredAt: true, endsOn: true } },
+    },
   });
   if (!existing) return fail("Not found.");
 
   const occurredAt = instant(form, "occurredAt");
+  // Checked against the start this save leaves behind, and kept when the form
+  // does not carry the field — the same two rules as `updateInteraction`.
+  const ends = resolveEndsOn(
+    form.has("endsOn")
+      ? str(form, "endsOn")
+      : existing.interaction.endsOn
+        ? plainDateKey(plainDateFromDb(existing.interaction.endsOn))
+        : undefined,
+    occurredAt ?? existing.interaction.occurredAt,
+    timezone,
+  );
+  if (!ends.ok) return fail(ends.error);
   const cost = num(form, "cost");
   const venue = str(form, "venue");
   const rating = clampRating(num(form, "rating"));
@@ -469,6 +491,7 @@ export async function updateDateEntry(form: FormData): Promise<ActionResult> {
       where: { id: existing.interactionId },
       data: {
         ...(occurredAt ? { occurredAt } : {}),
+        endsOn: ends.endsOn ? plainDateToDb(ends.endsOn) : null,
         title: venue ? `Date — ${venue}` : "Date",
         notes: str(form, "notes") ?? null,
         location: venue ?? null,

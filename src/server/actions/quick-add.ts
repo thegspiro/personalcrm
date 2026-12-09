@@ -15,7 +15,14 @@ import {
   type ParseContact,
   type ParseLocation,
 } from "@/lib/quick-parse";
-import { calendarDateInTz, plainDateKey, zonedStartOfDay, parsePlainDate } from "@/lib/dates";
+import {
+  calendarDateInTz,
+  plainDateKey,
+  plainDateToDb,
+  zonedStartOfDay,
+  parsePlainDate,
+} from "@/lib/dates";
+import { resolveEndsOn } from "@/lib/interaction-span";
 
 /**
  * Quick add: type one line, confirm what it understood.
@@ -45,6 +52,8 @@ export interface QuickAddPreview {
   typeLabel: string | null;
   /** YYYY-MM-DD in the account's timezone. */
   date: string;
+  /** YYYY-MM-DD, when the line gave a range of days; otherwise null. */
+  endDate: string | null;
   dateText: string | null;
   title: string;
   notes: string | null;
@@ -145,6 +154,7 @@ export async function interpretQuickAdd(text: string): Promise<ActionResult<Quic
     typeId: result.type?.id ?? null,
     typeLabel: result.type?.label ?? null,
     date: plainDateKey(result.date ?? today),
+    endDate: result.endDate ? plainDateKey(result.endDate) : null,
     dateText: result.dateText,
     title: result.title,
     notes: result.notes,
@@ -224,6 +234,8 @@ export async function confirmQuickAdd(form: FormData): Promise<ActionResult<{ id
   // Noon in the account's zone: a quick add carries a day, not a time, and
   // midnight sits close enough to a boundary to land on the wrong date.
   const occurredAt = new Date(zonedStartOfDay(parsedDate, timezone).getTime() + 12 * 3_600_000);
+  const ends = resolveEndsOn(str(form, "endsOn"), occurredAt, timezone);
+  if (!ends.ok) return fail(ends.error);
 
   const interaction = await transact(async (tx) => {
     const created: string[] = [];
@@ -248,6 +260,7 @@ export async function confirmQuickAdd(form: FormData): Promise<ActionResult<{ id
         ownerId,
         typeId: typeId ?? null,
         occurredAt,
+        endsOn: ends.endsOn ? plainDateToDb(ends.endsOn) : null,
         title: title ?? null,
         notes: str(form, "notes") ?? null,
         // The verbatim label stays alongside the canonical place, exactly as

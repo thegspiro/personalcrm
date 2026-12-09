@@ -28,7 +28,8 @@ import { formatMoney } from "@/lib/format";
 import { LOVE_LANGUAGES, type LoveLanguage } from "@/lib/love-languages";
 import type { ProfileLink } from "@/lib/profile-links";
 import { formatPartialDate } from "@/lib/date-precision";
-import { plainDateFromDb, plainDateKey, type PlainDate } from "@/lib/dates";
+import { parsePlainDate, plainDateFromDb, plainDateKey, type PlainDate } from "@/lib/dates";
+import { formatSpanEnd } from "@/lib/interaction-span";
 import {
   convertToFriend,
   createDateEntry,
@@ -478,6 +479,16 @@ export function RomanticSection({
   );
 }
 
+/** The end day of a date that ran on, read beside the day it started. */
+function untilLabel(occurredAt: Date, endsOn: string): string {
+  const end = parsePlainDate(endsOn);
+  if (!end) return endsOn;
+  return formatSpanEnd(
+    { year: occurredAt.getFullYear(), month: occurredAt.getMonth() + 1, day: occurredAt.getDate() },
+    end,
+  );
+}
+
 function Detail({ label, value }: { label: string; value?: string | null }) {
   if (!value) return null;
   return (
@@ -494,6 +505,8 @@ export interface DateLogItem {
   id: string;
   sequence: number | null;
   occurredAt: Date;
+  /** `YYYY-MM-DD`, the last day of a date that ran past its first — a weekend away. */
+  endsOn: string | null;
   venue: string | null;
   city: string | null;
   whoPaid: "UNSPECIFIED" | "ME" | "THEM" | "SPLIT";
@@ -598,6 +611,18 @@ function DateEntryFields({
         defaultValue={entry?.occurredAt}
         hint="Logging one you forgot? Set it back — it won't disturb your cadence."
       />
+      <Field
+        label="Ends (optional)"
+        htmlFor={`${formId}-endsOn`}
+        hint="For a weekend away. Your next reminder counts from this day."
+      >
+        <Input
+          id={`${formId}-endsOn`}
+          name="endsOn"
+          type="date"
+          defaultValue={entry?.endsOn ?? ""}
+        />
+      </Field>
       <div className="grid gap-2.5 sm:grid-cols-2">
         <Field label="Where" htmlFor={`${formId}-venue`}>
           {onVenueChange ? (
@@ -847,6 +872,7 @@ export function DateLogSection({
                 month: entry.occurredAt.getMonth() + 1,
                 day: entry.occurredAt.getDate(),
               }, "DAY", { short: true })}</span>
+              {entry.endsOn ? <span>until {untilLabel(entry.occurredAt, entry.endsOn)}</span> : null}
               {entry.activityLabel ? <span>{entry.activityLabel}</span> : null}
               {WHO_PAID_LABELS[entry.whoPaid] ? <span>{WHO_PAID_LABELS[entry.whoPaid]}</span> : null}
               {formatMoney(entry.costCents) ? <span>{formatMoney(entry.costCents)}</span> : null}

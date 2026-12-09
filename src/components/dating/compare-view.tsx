@@ -200,7 +200,11 @@ export function CompareView({
                 </td>
                 <td className="px-3 py-2 text-right text-xs text-muted-foreground">
                   {row.lastInteractionAt
-                    ? `${Math.round((now.getTime() - row.lastInteractionAt.getTime()) / 86_400_000)}d`
+                    ? // In the future while something with an end date is under
+                      // way, where a day count would come out negative.
+                      row.lastInteractionAt.getTime() > now.getTime()
+                      ? "together"
+                      : `${Math.round((now.getTime() - row.lastInteractionAt.getTime()) / 86_400_000)}d`
                     : "—"}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-xs">

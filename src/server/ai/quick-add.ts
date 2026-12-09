@@ -3,7 +3,7 @@ import { z } from "zod";
 import { assistanceAvailable, currentProviderConfig } from "./config";
 import { completeJson, verifyProvider, type ProviderConfig } from "./providers";
 import { matchKnownLocation, quickParse, type QuickParseResult } from "@/lib/quick-parse";
-import { parsePlainDate } from "@/lib/dates";
+import { parsePlainDate, plainDateKey } from "@/lib/dates";
 
 /**
  * An optional better reading of a quick-add line.
@@ -154,6 +154,14 @@ function merge(
     unknownNames: resolved ? resolved.unknownNames : fallback.unknownNames,
     type,
     date,
+    // The model is asked for one day, so a range is only ever the local
+    // parser's reading — and only stands while the model agrees on where it
+    // starts. An end kept beside a start it was not read with could fall
+    // before it.
+    endDate:
+      fallback.endDate && date && fallback.date && plainDateKey(date) === plainDateKey(fallback.date)
+        ? fallback.endDate
+        : null,
     dateText: parsed.date ?? fallback.dateText,
     place,
     title: parsed.title.trim() || fallback.title,

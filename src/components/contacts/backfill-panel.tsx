@@ -140,7 +140,7 @@ export function BackfillPanel({
     // Clear authored text so private context cannot leak into the next entry.
     // Context controls stay put, except range/milestone fields: repeating an
     // end date or milestone by accident is much costlier than setting it again.
-    for (const field of ["title", "notes", "content", "label", "description"]) {
+    for (const field of ["title", "notes", "content", "label", "description", "endsOn"]) {
       const input = formRef.current?.elements.namedItem(field);
       if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
         input.value = "";
@@ -247,6 +247,13 @@ export function BackfillPanel({
                   label="When"
                   hint="Stays put between entries, so a run of dates from the same period is quick."
                 />
+                <Field
+                  label="Ends (optional)"
+                  htmlFor="bf-endsOn"
+                  hint="For a trip or a weekend away. Cleared after each entry."
+                >
+                  <Input id="bf-endsOn" name="endsOn" type="date" />
+                </Field>
                 <Field label="Title" htmlFor="bf-title">
                   <Input id="bf-title" name="title" placeholder="Dinner at Thip Khao" />
                 </Field>

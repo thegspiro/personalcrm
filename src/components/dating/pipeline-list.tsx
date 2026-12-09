@@ -13,6 +13,7 @@ import { RatingDisplay } from "@/components/form/rating-input";
 import { EmptyState } from "@/components/ui/empty-state";
 import { termColorClasses } from "@/lib/format";
 import { diffPlainDays, calendarDateInTz, type PlainDate } from "@/lib/dates";
+import { formatSpanEnd } from "@/lib/interaction-span";
 import { setDatingStage } from "@/server/actions/dating";
 
 export interface PipelinePersonView {
@@ -143,9 +144,10 @@ function PipelineCard({
   const router = useRouter();
   const [pending, setPending] = React.useState(false);
 
-  const daysQuiet = person.lastInteractionAt
-    ? -diffPlainDays(today, calendarDateInTz(person.lastInteractionAt, timezone))
+  const lastContactDay = person.lastInteractionAt
+    ? calendarDateInTz(person.lastInteractionAt, timezone)
     : null;
+  const daysQuiet = lastContactDay ? -diffPlainDays(today, lastContactDay) : null;
 
   async function move(stageId: string) {
     setPending(true);
@@ -185,9 +187,15 @@ function PipelineCard({
             <span>
               {person.dateCount} {person.dateCount === 1 ? "date" : "dates"}
             </span>
-            {daysQuiet !== null ? (
+            {daysQuiet !== null && lastContactDay ? (
               <span className={cn(daysQuiet >= 10 && "text-[var(--warning-11)]")}>
-                {daysQuiet === 0 ? "spoke today" : `${daysQuiet}d quiet`}
+                {/* Negative while something with an end date is under way: the
+                    last contact is its end, a day that has not come yet. */}
+                {daysQuiet < 0
+                  ? `together until ${formatSpanEnd(today, lastContactDay)}`
+                  : daysQuiet === 0
+                    ? "spoke today"
+                    : `${daysQuiet}d quiet`}
               </span>
             ) : (
               <span>no contact logged</span>

@@ -141,6 +141,40 @@ describe.skipIf(!hasTestDatabase)("dating", () => {
     expect(stored.nextTimeNotes).toBe("Try somewhere quieter.");
   });
 
+  it("a date can run to a later day, and an edit that does not mention the end keeps it", async () => {
+    const contact = await makeRomantic();
+    const created = await createDateEntry(actionForm({
+      contactId: contact.id,
+      occurredAt: "2026-06-05T22:00:00.000Z",
+      endsOn: "2026-06-07",
+    }));
+    expect(created.ok).toBe(true);
+    if (!created.ok) throw new Error(created.error);
+
+    const endsOn = async () =>
+      (
+        await prisma.dateEntry.findUniqueOrThrow({
+          where: { id: created.data!.id },
+          select: { interaction: { select: { endsOn: true } } },
+        })
+      ).interaction.endsOn?.toISOString().slice(0, 10) ?? null;
+    expect(await endsOn()).toBe("2026-06-07");
+
+    // No `endsOn` in the form at all: kept, not cleared.
+    expect((await updateDateEntry(actionForm({ id: created.data!.id, nextTimeNotes: "Again." }))).ok).toBe(true);
+    expect(await endsOn()).toBe("2026-06-07");
+
+    // Before the start: refused, and the stored end is untouched.
+    expect((await updateDateEntry(actionForm({ id: created.data!.id, endsOn: "2026-06-01" }))).ok).toBe(false);
+    expect(await endsOn()).toBe("2026-06-07");
+
+    // Sent blank: removed.
+    const cleared = actionForm({ id: created.data!.id });
+    cleared.set("endsOn", "");
+    expect((await updateDateEntry(cleared)).ok).toBe(true);
+    expect(await endsOn()).toBeNull();
+  });
+
   it("saves a custom field on a date edit, not only on create", async () => {
     // The edit form renders these, so an update that never persisted them
     // reported success and discarded every correction typed into one.
