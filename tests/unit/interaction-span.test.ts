@@ -4,9 +4,10 @@ import {
   formatSpanEnd,
   lastContactInstant,
   resolveEndsOn,
-  spanEndInstant,
+  spanContactInstant,
 } from "@/lib/interaction-span";
-import { lastContactLabel } from "@/lib/cadence";
+import { computeNextTouchAt, lastContactLabel } from "@/lib/cadence";
+import { calendarDateInTz } from "@/lib/dates";
 
 /**
  * An interaction that runs past the day it starts.
@@ -65,21 +66,38 @@ describe("resolveEndsOn", () => {
   });
 });
 
-describe("spanEndInstant", () => {
-  it("is the last millisecond of the day in the account's zone", () => {
-    expect(spanEndInstant({ year: 2026, month: 12, day: 10 }, NY).toISOString()).toBe(
-      "2026-12-11T04:59:59.999Z",
+describe("spanContactInstant", () => {
+  it("is local noon of the end day in the account's zone", () => {
+    expect(spanContactInstant({ year: 2026, month: 12, day: 10 }, NY).toISOString()).toBe(
+      "2026-12-10T17:00:00.000Z",
     );
-    expect(spanEndInstant({ year: 2026, month: 12, day: 10 }, "Pacific/Auckland").toISOString()).toBe(
-      "2026-12-10T10:59:59.999Z",
-    );
+    expect(
+      spanContactInstant({ year: 2026, month: 12, day: 10 }, "Pacific/Auckland").toISOString(),
+    ).toBe("2026-12-09T23:00:00.000Z");
   });
 
-  it("covers the whole of a 25-hour day", () => {
-    // New York falls back on 1 November 2026; the day ends at 05:00 UTC, not 04:00.
-    expect(spanEndInstant({ year: 2026, month: 11, day: 1 }, NY).toISOString()).toBe(
-      "2026-11-02T04:59:59.999Z",
-    );
+  it("keeps a cadence on the right calendar day across spring-forward", () => {
+    // A trip ending 1 March 2026 in New York, on a weekly cadence. The clocks
+    // go forward on the 8th, so seven 24-hour blocks are an hour longer than
+    // seven calendar days. Counted from the last moment of the 1st that landed
+    // at 00:59 on the 9th — a day late. From noon it lands at 13:00 on the 8th.
+    const next = computeNextTouchAt({
+      cadenceDays: 7,
+      lastInteractionAt: spanContactInstant({ year: 2026, month: 3, day: 1 }, NY),
+      snoozedUntil: null,
+      createdAt: new Date("2025-01-01T00:00:00.000Z"),
+    });
+    expect(calendarDateInTz(next!, NY)).toEqual({ year: 2026, month: 3, day: 8 });
+  });
+
+  it("keeps a cadence on the right calendar day across fall-back", () => {
+    const next = computeNextTouchAt({
+      cadenceDays: 7,
+      lastInteractionAt: spanContactInstant({ year: 2026, month: 10, day: 28 }, NY),
+      snoozedUntil: null,
+      createdAt: new Date("2025-01-01T00:00:00.000Z"),
+    });
+    expect(calendarDateInTz(next!, NY)).toEqual({ year: 2026, month: 11, day: 4 });
   });
 });
 
@@ -91,9 +109,9 @@ describe("lastContactInstant", () => {
     expect(lastContactInstant(null, null, NY)).toBeNull();
   });
 
-  it("is the end of the end day when that is later", () => {
+  it("is the end day when that is later", () => {
     expect(lastContactInstant(start, { year: 2026, month: 12, day: 10 }, NY)?.toISOString()).toBe(
-      "2026-12-11T04:59:59.999Z",
+      "2026-12-10T17:00:00.000Z",
     );
   });
 
@@ -132,7 +150,7 @@ describe("lastContactLabel", () => {
   });
 
   it("names the end day while a trip is under way, never a negative count", () => {
-    const end = spanEndInstant({ year: 2026, month: 12, day: 12 }, NY);
+    const end = spanContactInstant({ year: 2026, month: 12, day: 12 }, NY);
     expect(lastContactLabel(end, NY, now)).toEqual({
       days: -3,
       together: true,
@@ -141,12 +159,12 @@ describe("lastContactLabel", () => {
   });
 
   it("reads as today on the trip's last day", () => {
-    const end = spanEndInstant({ year: 2026, month: 12, day: 9 }, NY);
+    const end = spanContactInstant({ year: 2026, month: 12, day: 9 }, NY);
     expect(lastContactLabel(end, NY, now)).toMatchObject({ together: false, text: "today" });
   });
 
   it("names the year when the trip ends in the next one", () => {
-    const end = spanEndInstant({ year: 2027, month: 1, day: 3 }, NY);
+    const end = spanContactInstant({ year: 2027, month: 1, day: 3 }, NY);
     expect(lastContactLabel(end, NY, now)?.text).toBe("until Jan 3, 2027");
   });
 });

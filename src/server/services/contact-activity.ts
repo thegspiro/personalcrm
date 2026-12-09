@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { computeNextTouchAt } from "@/lib/cadence";
 import { plainDateFromDb } from "@/lib/dates";
-import { lastContactInstant } from "@/lib/interaction-span";
+import { lastContactInstant, spanContactInstant } from "@/lib/interaction-span";
 
 type Tx = Prisma.TransactionClient;
 
@@ -23,7 +23,7 @@ type Tx = Prisma.TransactionClient;
  * something you are going to do, not something you have done.
  *
  * An interaction with an end day (`Interaction.endsOn` — a trip) counts from
- * the end of that day in the owner's timezone, and does so from the moment it
+ * that day in the owner's timezone (noon of it — see `spanContactInstant`), and does so from the moment it
  * has *started*: while you are away with someone the clock is not running, and
  * it starts when you part. One that has not started is excluded like any other
  * future interaction, end date and all. Nothing here runs when a start arrives
@@ -139,24 +139,51 @@ async function ownerTimezones(tx: Tx, ownerIds: string[]): Promise<Map<string, s
  *
  * Found by what is stale rather than by a time window, so a pass that is
  * missed, late or run twice changes nothing: a contact qualifies while their
- * stored last contact is still earlier than a started span's own start, and
- * stops qualifying the moment the recompute moves it to that span's end.
+ * stored last contact is earlier than what a started span now makes it, and
+ * stops qualifying the moment the recompute moves it there.
  *
- * Called from the hourly scheduler; returns how many contacts were refreshed.
+ * Compared against the span's *end*, not its start. Comparing against the
+ * start missed a trip that begins while an earlier one is still counted: the
+ * stored last contact is the first trip's end, which is already later than the
+ * second trip's start, so the second was never picked up and the reminder came
+ * due in the middle of it.
+ *
+ * The end only becomes an instant in the owner's timezone, which SQL does not
+ * have, so the query is a deliberately loose prefilter — two days covers every
+ * zone's reading of a calendar day — and the exact comparison is made here.
+ *
+ * Called from the hourly scheduler; returns how many contacts were stale.
  */
 export async function refreshStartedSpans(tx: Tx, now: Date = new Date()): Promise<number> {
-  const stale = await tx.$queryRaw<Array<{ contactId: string }>>`
-    SELECT DISTINCT ip.contactId AS contactId
+  const candidates = await tx.$queryRaw<
+    Array<{ contactId: string; ownerId: string; lastInteractionAt: Date | null; endsOn: Date }>
+  >`
+    SELECT ip.contactId AS contactId, c.ownerId AS ownerId,
+           c.lastInteractionAt AS lastInteractionAt, MAX(i.endsOn) AS endsOn
     FROM Interaction i
     JOIN InteractionParticipant ip ON ip.interactionId = i.id
     JOIN Contact c ON c.id = ip.contactId
     WHERE i.endsOn IS NOT NULL
       AND i.occurredAt <= ${now}
-      AND (c.lastInteractionAt IS NULL OR c.lastInteractionAt < i.occurredAt)
+      AND (c.lastInteractionAt IS NULL
+           OR c.lastInteractionAt < DATE_ADD(i.endsOn, INTERVAL 2 DAY))
+    GROUP BY ip.contactId, c.ownerId, c.lastInteractionAt
   `;
-  const ids = stale.map((row) => row.contactId);
-  await recomputeContactActivity(tx, ids, now);
-  return ids.length;
+  if (candidates.length === 0) return 0;
+
+  const timezones = await ownerTimezones(tx, candidates.map((row) => row.ownerId));
+  const stale = candidates
+    .filter((row) => {
+      const counted = spanContactInstant(
+        plainDateFromDb(new Date(row.endsOn)),
+        timezones.get(row.ownerId) ?? FALLBACK_TIMEZONE,
+      );
+      return !row.lastInteractionAt || new Date(row.lastInteractionAt).getTime() < counted.getTime();
+    })
+    .map((row) => row.contactId);
+
+  await recomputeContactActivity(tx, stale, now);
+  return stale.length;
 }
 
 /** Every contact who took part in the given interactions. */

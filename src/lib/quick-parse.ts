@@ -13,7 +13,7 @@
  * Pure and free of Prisma, so it unit-tests against a fixed clock.
  */
 import * as chrono from "chrono-node";
-import { calendarDateInTz, diffPlainDays, type PlainDate } from "./dates";
+import { addPlainDays, calendarDateInTz, diffPlainDays, type PlainDate } from "./dates";
 
 export interface ParseContact {
   id: string;
@@ -287,18 +287,40 @@ function extractDate(
     .trim();
 
   const date = calendarDateInTz(parsed, timeZone);
-  const parsedEnd = best.end?.date();
-  const end =
-    parsedEnd && Number.isFinite(parsedEnd.getTime())
-      ? calendarDateInTz(parsedEnd, timeZone)
-      : null;
 
   return {
     date,
-    endDate: end && diffPlainDays(date, end) > 0 ? end : null,
+    endDate: rangeEnd(best, date),
     dateText: best.text,
     withoutDate,
   };
+}
+
+/**
+ * The last day of a range of days, or null for anything that is one day.
+ *
+ * Worked out from the calendar days chrono itself read, never by converting
+ * its two instants into the account's zone and comparing. chrono reasons in
+ * the server's zone, so that conversion moves each end separately: on a UTC
+ * server, "7-8am yesterday" is 11pm and midnight in Los Angeles — two
+ * different days, and a one-hour call would have been proposed as an overnight
+ * stay. How many days the phrase spans is a fact about the phrase, so it is
+ * counted there and carried onto the start this reading already settled on.
+ */
+function rangeEnd(result: chrono.ParsedResult, start: PlainDate): PlainDate | null {
+  if (!result.end) return null;
+  const from = componentDay(result.start);
+  const to = componentDay(result.end);
+  if (!from || !to) return null;
+  const days = diffPlainDays(from, to);
+  return days > 0 ? addPlainDays(start, days) : null;
+}
+
+function componentDay(components: chrono.ParsedComponents): PlainDate | null {
+  const year = components.get("year");
+  const month = components.get("month");
+  const day = components.get("day");
+  return year == null || month == null || day == null ? null : { year, month, day };
 }
 
 // --- interaction types -----------------------------------------------------

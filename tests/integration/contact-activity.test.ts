@@ -316,15 +316,15 @@ describe.skipIf(!hasTestDatabase)("recomputeContactActivity with an end date", (
       select: { lastInteractionAt: true, nextTouchAt: true },
     });
 
-  it("counts a finished trip from the end of its last day, in the owner's zone", async () => {
+  it("counts a finished trip from its last day, in the owner's zone", async () => {
     const contact = await makeContact(30);
     await log([contact.id], new Date("2026-11-20T02:00:00.000Z"), "2026-11-27");
     await recompute([contact.id]);
 
     const after = await read(contact.id);
-    // The 27th ends at 11:00 UTC in Auckland (UTC+13 in November).
-    expect(after.lastInteractionAt?.toISOString()).toBe("2026-11-27T10:59:59.999Z");
-    expect(after.nextTouchAt?.toISOString()).toBe("2026-12-27T10:59:59.999Z");
+    // Noon on the 27th in Auckland (UTC+13 in November) is 23:00 UTC on the 26th.
+    expect(after.lastInteractionAt?.toISOString()).toBe("2026-11-26T23:00:00.000Z");
+    expect(after.nextTouchAt?.toISOString()).toBe("2026-12-26T23:00:00.000Z");
   });
 
   it("counts the end of a trip that is still under way", async () => {
@@ -333,7 +333,7 @@ describe.skipIf(!hasTestDatabase)("recomputeContactActivity with an end date", (
     await recompute([contact.id]);
 
     const after = await read(contact.id);
-    expect(after.lastInteractionAt?.toISOString()).toBe("2026-12-14T10:59:59.999Z");
+    expect(after.lastInteractionAt?.toISOString()).toBe("2026-12-13T23:00:00.000Z");
     // Not overdue while away together, and not until a cadence after parting.
     expect(after.nextTouchAt!.getTime()).toBeGreaterThan(NOW.getTime() + 30 * 86_400_000);
   });
@@ -389,7 +389,7 @@ describe.skipIf(!hasTestDatabase)("recomputeContactActivity with an end date", (
     await log([b.id], new Date("2026-12-01T02:00:00.000Z"));
     await recompute([a.id, b.id]);
 
-    expect((await read(a.id)).lastInteractionAt?.toISOString()).toBe("2026-11-27T10:59:59.999Z");
+    expect((await read(a.id)).lastInteractionAt?.toISOString()).toBe("2026-11-26T23:00:00.000Z");
     expect((await read(b.id)).lastInteractionAt?.toISOString()).toBe("2026-12-01T02:00:00.000Z");
   });
 
@@ -407,8 +407,41 @@ describe.skipIf(!hasTestDatabase)("recomputeContactActivity with an end date", (
 
       expect(refreshed).toBe(1);
       expect((await read(contact.id)).lastInteractionAt?.toISOString()).toBe(
-        "2026-12-15T10:59:59.999Z",
+        "2026-12-14T23:00:00.000Z",
       );
+    });
+
+    it("picks up a trip that starts while an earlier one is still counted", async () => {
+      // 1-8 December already counted, 5-12 December logged ahead. The stored
+      // last contact is the 8th, which is *after* the second trip's start, so
+      // a check against the start never fired and a three-day cadence came due
+      // on the 11th, in the middle of the second trip.
+      const contact = await makeContact(3);
+      await log([contact.id], new Date("2026-12-01T02:00:00.000Z"), "2026-12-08");
+      await log([contact.id], new Date("2026-12-05T02:00:00.000Z"), "2026-12-12");
+      await recompute([contact.id], new Date("2026-12-03T00:00:00.000Z"));
+      expect((await read(contact.id)).lastInteractionAt?.toISOString()).toBe(
+        "2026-12-07T23:00:00.000Z",
+      );
+
+      expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, NOW))).toBe(1);
+
+      const after = await read(contact.id);
+      expect(after.lastInteractionAt?.toISOString()).toBe("2026-12-11T23:00:00.000Z");
+      expect(after.nextTouchAt?.toISOString()).toBe("2026-12-14T23:00:00.000Z");
+      // And the pass after that has nothing left to do.
+      expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, NOW))).toBe(0);
+    });
+
+    it("does not count a contact whose later single interaction already stands", async () => {
+      // Inside the loose SQL window, outside the exact one: the coffee on the
+      // 8th is later than the trip's end on the 7th.
+      const contact = await makeContact();
+      await log([contact.id], new Date("2026-12-01T02:00:00.000Z"), "2026-12-07");
+      await log([contact.id], new Date("2026-12-08T02:00:00.000Z"));
+      await recompute([contact.id]);
+
+      expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, NOW))).toBe(0);
     });
 
     it("finds nothing to do on the next pass", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { diffPlainDays } from "@/lib/dates";
 import {
   needsDisambiguation,
   quickParse,
@@ -200,6 +201,33 @@ describe("dates", () => {
     const result = parse("call with Priya 10-11am yesterday");
     expect(result.date).toEqual({ year: 2026, month: 3, day: 10 });
     expect(result.endDate).toBeNull();
+  });
+
+  it("does not make a range of hours overnight in an account behind the server", () => {
+    // The date reader works in the server's zone. Where that is UTC, 7am and
+    // 8am are 11pm and midnight in Los Angeles — two calendar days — and
+    // comparing the converted instants proposed an end date for a one-hour
+    // call. The span is counted from the days the phrase named instead, so
+    // this holds whatever zone the suite runs in.
+    const result = quickParse("call with Priya 7-8am yesterday", {
+      contacts: CONTACTS,
+      types: TYPES,
+      locations: [],
+      now: NOW,
+      timeZone: "America/Los_Angeles",
+    });
+    expect(result.endDate).toBeNull();
+  });
+
+  it("keeps a range the same length in an account far ahead of the server", () => {
+    const result = quickParse("trip with Sarah 3-10 Feb", {
+      contacts: CONTACTS,
+      types: TYPES,
+      locations: [],
+      now: NOW,
+      timeZone: "Pacific/Auckland",
+    });
+    expect(diffPlainDays(result.date!, result.endDate!)).toBe(7);
   });
 
   it("reads a bare weekday as the one just gone", () => {

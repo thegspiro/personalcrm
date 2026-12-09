@@ -175,6 +175,31 @@ describe.skipIf(!hasTestDatabase)("dating", () => {
     expect(await endsOn()).toBeNull();
   });
 
+  it("changing a date's end recomputes everyone on the interaction, not only the date", async () => {
+    // The timeline's edit sheet can add a second person to a date's
+    // interaction. Shortening the date from the dating log then has to move
+    // their last contact too, or their reminder stays counted from the old end.
+    const contact = await makeRomantic();
+    const friend = await prisma.contact.create({ data: { ownerId, firstName: "Third", cadenceDays: 30 } });
+    const created = await createDateEntry(actionForm({
+      contactId: contact.id,
+      occurredAt: "2026-06-05T22:00:00.000Z",
+      endsOn: "2026-06-09",
+    }));
+    if (!created.ok) throw new Error(created.error);
+    const entry = await prisma.dateEntry.findUniqueOrThrow({ where: { id: created.data!.id } });
+    await prisma.interactionParticipant.create({
+      data: { ownerId, interactionId: entry.interactionId, contactId: friend.id },
+    });
+    await prisma.$transaction((tx) => recomputeContactActivity(tx, [friend.id]));
+    const before = await prisma.contact.findUniqueOrThrow({ where: { id: friend.id } });
+
+    expect((await updateDateEntry(actionForm({ id: entry.id, endsOn: "2026-06-07" }))).ok).toBe(true);
+
+    const after = await prisma.contact.findUniqueOrThrow({ where: { id: friend.id } });
+    expect(before.lastInteractionAt!.getTime() - after.lastInteractionAt!.getTime()).toBe(2 * 86_400_000);
+  });
+
   it("saves a custom field on a date edit, not only on create", async () => {
     // The edit form renders these, so an update that never persisted them
     // reported success and discarded every correction typed into one.

@@ -384,9 +384,9 @@ describe.skipIf(!hasTestDatabase)("updateInteraction", () => {
 
       expect(await endsOnOf(id)).toBe("2026-12-06");
       const sarah = await prisma.contact.findUniqueOrThrow({ where: { id: sarahId } });
-      // The end of the 6th in New York, and the cadence a month on from it.
-      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-07T04:59:59.999Z");
-      expect(sarah.nextTouchAt?.toISOString()).toBe("2027-01-06T04:59:59.999Z");
+      // Noon on the 6th in New York, and the cadence a month on from it.
+      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-06T17:00:00.000Z");
+      expect(sarah.nextTouchAt?.toISOString()).toBe("2027-01-05T17:00:00.000Z");
     });
 
     it("is not stored when it names the day the interaction started", async () => {
@@ -454,7 +454,7 @@ describe.skipIf(!hasTestDatabase)("updateInteraction", () => {
 
       expect(result.ok).toBe(true);
       const sarah = await prisma.contact.findUniqueOrThrow({ where: { id: sarahId } });
-      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-09T04:59:59.999Z");
+      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-08T17:00:00.000Z");
     });
 
     it("refuses moving the start past an end the form did not resend", async () => {
@@ -477,7 +477,7 @@ describe.skipIf(!hasTestDatabase)("updateInteraction", () => {
       expect(result.ok).toBe(true);
       expect(await endsOnOf(result.data!.id)).toBe("2026-12-10");
       const sarah = await prisma.contact.findUniqueOrThrow({ where: { id: sarahId } });
-      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-11T04:59:59.999Z");
+      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-10T17:00:00.000Z");
     });
 
     it("is refused by quick add when it falls before the day", async () => {

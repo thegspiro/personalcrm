@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/server/db/client";
 import { transact } from "@/server/db/transaction";
 import {
+  participantsOf,
   recomputeContactActivity,
   resequenceDateEntries,
 } from "@/server/services/contact-activity";
@@ -504,9 +505,13 @@ export async function updateDateEntry(form: FormData): Promise<ActionResult> {
       },
     });
 
-    // Moving a date in time can change both which date it was and whether it
-    // is still the most recent contact.
-    await recomputeContactActivity(tx, [existing.contactId]);
+    // Moving a date in time, or changing when it ends, can change both which
+    // date it was and whether it is still the most recent contact — for
+    // everyone on the interaction, not only the person it is a date with. The
+    // timeline's edit sheet can add people to the same interaction, and they
+    // would otherwise keep a last contact counted from the old end.
+    const participants = await participantsOf(tx, [existing.interactionId]);
+    await recomputeContactActivity(tx, [...new Set([existing.contactId, ...participants])]);
     await resequenceDateEntries(tx, existing.contactId);
 
     // The edit form renders these too, so without this every correction to a

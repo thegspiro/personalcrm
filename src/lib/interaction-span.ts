@@ -9,7 +9,7 @@
  * The end is what the keep-in-touch clock counts from: a week away with someone
  * is contact on every day of it, so the cadence runs from when you parted, not
  * from when you set off. It counts as soon as the interaction has *started*,
- * which puts the last-contact instant in the future for the length of the trip;
+ * which puts the last-contact instant in the future until the trip's last day;
  * `lastContactLabel` in `cadence.ts` is what words that honestly.
  *
  * Pure: no Prisma, no request context, and every conversion takes a timezone.
@@ -20,7 +20,7 @@ import {
   calendarDateInTz,
   diffPlainDays,
   parsePlainDate,
-  zonedStartOfDay,
+  zonedTimeOfDay,
 } from "./dates";
 import { formatPartialDate } from "./date-precision";
 
@@ -68,9 +68,22 @@ export function resolveEndsOn(
   return { ok: true, endsOn: end };
 }
 
-/** The final instant of `endsOn` in `timeZone` — when the interaction is over. */
-export function spanEndInstant(endsOn: PlainDate, timeZone: string): Date {
-  return new Date(zonedStartOfDay(addPlainDays(endsOn, 1), timeZone).getTime() - 1);
+/**
+ * The instant an interaction ending on `endsOn` counts as the last contact:
+ * local noon of that day in `timeZone`.
+ *
+ * Noon, not the last moment of the day, because of what is done with it next.
+ * `computeNextTouchAt` adds the cadence as whole 24-hour blocks, and a day is
+ * not always 24 hours long: from 23:59 on 1 March, seven blocks across New
+ * York's spring-forward land at 00:59 on the 9th, so a weekly reminder came due
+ * a calendar day late. An hour either way from noon stays on the same day.
+ * Quick add files a day-only entry at noon for the same reason.
+ *
+ * Nothing reads the hour. Every consumer compares calendar days in the
+ * account's zone, and on those this is simply "the end day".
+ */
+export function spanContactInstant(endsOn: PlainDate, timeZone: string): Date {
+  return zonedTimeOfDay(endsOn, 12 * 60, timeZone);
 }
 
 /**
@@ -78,9 +91,9 @@ export function spanEndInstant(endsOn: PlainDate, timeZone: string): Date {
  *
  * `latestStart` is the newest start among interactions that have begun, and
  * `latestEnd` the newest end day among those same interactions. Taking the two
- * maxima separately is exact, not an approximation: an interaction's end is
- * never before its own start, so the latest of every row's later instant is
- * the later of the two maxima.
+ * maxima separately is exact, not an approximation: an end day is always after
+ * the day its own interaction starts, so the latest of every row's later
+ * instant is the later of the two maxima.
  */
 export function lastContactInstant(
   latestStart: Date | null,
@@ -88,7 +101,7 @@ export function lastContactInstant(
   timeZone: string,
 ): Date | null {
   if (!latestEnd) return latestStart;
-  const end = spanEndInstant(latestEnd, timeZone);
+  const end = spanContactInstant(latestEnd, timeZone);
   return latestStart && latestStart.getTime() > end.getTime() ? latestStart : end;
 }
 
