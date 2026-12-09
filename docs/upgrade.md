@@ -15,20 +15,24 @@ APPDATA=$(docker inspect personalcrm --format '{{range .Mounts}}{{if eq .Destina
 BACKUP="$APPDATA-backup-$(date +%Y%m%d-%H%M)"
 echo "appdata: $APPDATA  backup: $BACKUP"     # stop here if appdata is empty
 docker stop personalcrm
-[ -n "$APPDATA" ] && [ ! -e "$BACKUP" ] && cp -a "$APPDATA" "$BACKUP" && ls "$BACKUP"
+[ -n "$APPDATA" ] && mkdir "$BACKUP" && cp -a "$APPDATA/." "$BACKUP/" && ls "$BACKUP"
 ```
 
-Go on only if the last line lists `db`, `secrets.json` and `uploads`. The
-`[ ! -e … ]` guard is there because `cp` into a folder that already exists
-copies *into* it rather than failing. Keep the shell open: going back uses the
-same two variables.
+Go on only if the last line lists `db`, `secrets.json` and `uploads`. Copying
+the folder's *contents* (`/.`) rather than the folder is deliberate: if the
+appdata path is a symlink, `cp -a` on the path itself copies only the link, and
+the "backup" would go on pointing at the live database. `mkdir` fails if the
+backup folder already exists, which stops a second run from copying into an
+earlier backup. Keep the shell open: going back uses the same two variables.
 
 **With an external database** (`DATABASE_URL` set), the database is not in that
 folder, so the copy does not capture it. Take a dump of it too, with the
 container still stopped, using that server's own tools — and restore it when
-going back ([restoring a dump](backup.md#restore-a-sql-dump)). Rolling back the
-appdata and image alone leaves that database on the new schema, which the old
-image refuses.
+going back, following [restoring a dump](backup.md#restore-a-sql-dump) for the
+import but **not** its restart step: the container still runs the new image at
+that point, and starting it would migrate the restored database forward again.
+Rolling back the appdata and image alone leaves that database on the new schema,
+which the old image refuses.
 
 Keep the image you are running under a second name, so you can go back to it:
 
@@ -80,11 +84,22 @@ shell is gone):
 
 ```bash
 docker stop personalcrm
-mv "$APPDATA" "$APPDATA-failed" && cp -a "$BACKUP" "$APPDATA"
-docker tag personalcrm:pre-upgrade personalcrm:local
+FAILED="$APPDATA-failed-$(date +%Y%m%d-%H%M)"
+mkdir "$FAILED" && cp -a "$APPDATA/." "$FAILED/" \
+  && find "$APPDATA/" -mindepth 1 -delete \
+  && cp -a "$BACKUP/." "$APPDATA/" \
+  && docker tag personalcrm:pre-upgrade personalcrm:local && ls "$APPDATA"
 ```
 
-An external database is restored from its own dump at this point.
+This keeps the failed state aside, empties the appdata folder and copies the
+backup into it, without renaming the folder itself — a folder that is the mount
+point of its own filesystem cannot be renamed. Each step runs only if the one
+before it succeeded, and the image is put back only once the data is, so a
+failure part-way leaves nothing half-restored to start. Go on only if the last
+line lists `db`, `secrets.json` and `uploads`.
+
+An external database is restored from its own dump at this point, again without
+starting the container.
 
 Then **recreate** the container, so it runs the restored image:
 `docker compose … up -d --no-build`, or **Edit → Apply** on Unraid. With plain
