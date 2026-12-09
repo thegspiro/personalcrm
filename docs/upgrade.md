@@ -86,7 +86,8 @@ shell is gone):
 ```bash
 [ -n "${APPDATA:-}" ] && [ -n "${BACKUP:-}" ] \
   && APP=$(cd -- "$APPDATA" && pwd -P) && BAK=$(cd -- "$BACKUP" && pwd -P) \
-  && [ "$APP" != / ] && [ -f "$APP/secrets.json" ] \
+  && MNT=$(docker inspect personalcrm --format '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}') \
+  && [ -n "$MNT" ] && [ "$APP" != / ] && [ "$(cd -- "$MNT" && pwd -P)" = "$APP" ] \
   && docker stop personalcrm >/dev/null \
   && [ "$(docker inspect -f '{{.State.Running}}' personalcrm)" = false ] \
   && [ -d "$BAK/db" ] && [ -f "$BAK/secrets.json" ] \
@@ -107,8 +108,10 @@ Nothing in the appdata folder is touched until every check has passed:
   leaving MariaDB's files being copied and deleted while it writes them.
 - **Both paths are the right ones.** Neither may be empty — `cd ""` succeeds
   and stays where the shell is, which would make the current folder "appdata"
-  — and the appdata path must not be `/` and must hold `secrets.json`, as an
-  installation always does.
+  — and the appdata path must not be `/` and must be the folder Docker
+  actually mounts as `/config` for this container. That is checked against
+  Docker rather than against the folder's contents, because the contents are
+  what the rollback is there to repair.
 - **The backup is real.** Both paths must exist, the backup must hold `db/` and
   `secrets.json`, and it must not be the appdata folder or sit inside it. A
   mistyped backup name stops the rollback here, with appdata intact.
