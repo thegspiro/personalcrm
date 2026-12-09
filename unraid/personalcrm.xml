@@ -1,12 +1,8 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>personalcrm</Name>
-  <Repository>ghcr.io/thegspiro/personalcrm:latest</Repository>
-  <Registry>https://ghcr.io/thegspiro/personalcrm</Registry>
-  <Branch>
-    <Tag>latest</Tag>
-    <TagDescription>Latest stable release</TagDescription>
-  </Branch>
+  <Repository>personalcrm:local</Repository>
+  <Registry>https://github.com/thegspiro/personalcrm</Registry>
   <Network>bridge</Network>
   <MyIP/>
   <Shell>bash</Shell>
@@ -25,6 +21,16 @@
     Mobile-first, designed for quick entry from a phone and bulk entry from a
     desktop. MariaDB is built into the image, so this is a single container with
     a single appdata path and no external database to set up.
+
+    No image is published to a registry. Build it on this server BEFORE
+    clicking Apply, from the Unraid terminal:
+
+      docker build -t personalcrm:local https://github.com/thegspiro/personalcrm.git#main
+
+    Apply only pulls an image that is missing, so without that build it fails
+    trying to pull a name no registry has. To upgrade, run the same build with
+    --pull --no-cache, then Edit and Apply: the update check on the Docker tab
+    cannot see a locally built image.
 
     First run: open the WebUI and create your account. Everything stays on your
     server.

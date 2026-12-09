@@ -199,7 +199,8 @@ init-perms → init-preflight → init-mariadb → svc-mariadb → init-db-ready
 | `svc-backup` | Daily consistent `mariadb-dump`, starting only after migrations; atomic publication, overlap lock, disk guard, and retention |
 
 Because the secrets file is generated once and reused, sessions and the database
-survive an image replacement — upgrading is `docker pull` and restart.
+survive an image replacement — upgrading is rebuilding the image and replacing
+the container ([upgrade.md](upgrade.md)).
 
 At the application's own boot, [`server/startup.ts`](../src/server/startup.ts)
 runs two idempotent tasks: re-provisioning taxonomy defaults for every account
