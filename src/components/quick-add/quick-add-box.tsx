@@ -282,6 +282,18 @@ function QuickAddPreviewForm({
       </div>
 
       <Field
+        label="Ends (optional)"
+        htmlFor="qa-endsOn"
+        hint={
+          preview.endDate
+            ? "read as a range — your next reminder counts from this day"
+            : "for a trip or a weekend away"
+        }
+      >
+        <Input id="qa-endsOn" name="endsOn" type="date" defaultValue={preview.endDate ?? ""} />
+      </Field>
+
+      <Field
         label="Where"
         htmlFor="qa-location"
         hint={

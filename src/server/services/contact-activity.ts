@@ -1,5 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { computeNextTouchAt } from "@/lib/cadence";
+import { plainDateFromDb } from "@/lib/dates";
+import { lastContactInstant } from "@/lib/interaction-span";
 
 type Tx = Prisma.TransactionClient;
 
@@ -19,6 +21,13 @@ type Tx = Prisma.TransactionClient;
  *
  * Future-dated interactions (a dinner you have planned) are excluded: they are
  * something you are going to do, not something you have done.
+ *
+ * An interaction with an end day (`Interaction.endsOn` — a trip) counts from
+ * the end of that day in the owner's timezone, and does so from the moment it
+ * has *started*: while you are away with someone the clock is not running, and
+ * it starts when you part. One that has not started is excluded like any other
+ * future interaction, end date and all. Nothing here runs when a start arrives
+ * on its own, which is what `refreshStartedSpans` is for.
  */
 export async function recomputeContactActivity(
   tx: Tx,
@@ -32,6 +41,7 @@ export async function recomputeContactActivity(
     where: { id: { in: ids } },
     select: {
       id: true,
+      ownerId: true,
       cadenceDays: true,
       snoozedUntil: true,
       createdAt: true,
@@ -43,8 +53,15 @@ export async function recomputeContactActivity(
   // MAX(occurredAt) per contact in one grouped query. Prisma's groupBy cannot
   // aggregate across the join to Interaction, so this drops to SQL rather than
   // pulling every interaction into memory to reduce it here.
-  const maxRows = await tx.$queryRaw<Array<{ contactId: string; lastAt: Date | null }>>`
-    SELECT ip.contactId AS contactId, MAX(i.occurredAt) AS lastAt
+  //
+  // MAX(endsOn) rides along over the same rows — the ones that have started.
+  // The two maxima are combined in `lastContactInstant`, in the owner's
+  // timezone, because an end day is a calendar day and only becomes an instant
+  // once a zone is named; SQL has no account timezone to name.
+  const maxRows = await tx.$queryRaw<
+    Array<{ contactId: string; lastAt: Date | null; lastEndsOn: Date | null }>
+  >`
+    SELECT ip.contactId AS contactId, MAX(i.occurredAt) AS lastAt, MAX(i.endsOn) AS lastEndsOn
     FROM InteractionParticipant ip
     JOIN Interaction i ON i.id = ip.interactionId
     WHERE ip.contactId IN (${Prisma.join(ids)})
@@ -52,9 +69,19 @@ export async function recomputeContactActivity(
     GROUP BY ip.contactId
   `;
 
+  const timezones = await ownerTimezones(tx, maxRows.some((row) => row.lastEndsOn)
+    ? contacts.map((contact) => contact.ownerId)
+    : []);
+  const ownerOf = new Map(contacts.map((contact) => [contact.id, contact.ownerId]));
+
   const lastByContact = new Map<string, Date>();
   for (const row of maxRows) {
-    if (row.lastAt) lastByContact.set(row.contactId, new Date(row.lastAt));
+    const last = lastContactInstant(
+      row.lastAt ? new Date(row.lastAt) : null,
+      row.lastEndsOn ? plainDateFromDb(new Date(row.lastEndsOn)) : null,
+      timezones.get(ownerOf.get(row.contactId) ?? "") ?? FALLBACK_TIMEZONE,
+    );
+    if (last) lastByContact.set(row.contactId, last);
   }
 
   for (const contact of contacts) {
@@ -80,6 +107,56 @@ export async function recomputeContactActivity(
       data: { lastInteractionAt, nextTouchAt },
     });
   }
+}
+
+/**
+ * The zone an account with no preferences row is given when one is created —
+ * see `getUserContext`. Only reached for an account that has never loaded a
+ * page, which has no interactions to end on any day.
+ */
+const FALLBACK_TIMEZONE = process.env.TZ || "America/New_York";
+
+/** Each owner's timezone, for turning an end day into the instant it closes. */
+async function ownerTimezones(tx: Tx, ownerIds: string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(ownerIds)];
+  if (ids.length === 0) return new Map();
+  const rows = await tx.userPreference.findMany({
+    where: { userId: { in: ids } },
+    select: { userId: true, timezone: true },
+  });
+  return new Map(rows.map((row) => [row.userId, row.timezone]));
+}
+
+/**
+ * Bring contacts up to date with an end-dated interaction that has started
+ * since their activity was last worked out.
+ *
+ * `recomputeContactActivity` runs when something is written. A trip logged
+ * ahead of time is excluded then — it has not started — and nothing is written
+ * on the morning it does, so without this the cadence would go on counting
+ * from before the trip until some unrelated save happened to recompute it:
+ * someone you are away with would sit on the overdue list for the whole week.
+ *
+ * Found by what is stale rather than by a time window, so a pass that is
+ * missed, late or run twice changes nothing: a contact qualifies while their
+ * stored last contact is still earlier than a started span's own start, and
+ * stops qualifying the moment the recompute moves it to that span's end.
+ *
+ * Called from the hourly scheduler; returns how many contacts were refreshed.
+ */
+export async function refreshStartedSpans(tx: Tx, now: Date = new Date()): Promise<number> {
+  const stale = await tx.$queryRaw<Array<{ contactId: string }>>`
+    SELECT DISTINCT ip.contactId AS contactId
+    FROM Interaction i
+    JOIN InteractionParticipant ip ON ip.interactionId = i.id
+    JOIN Contact c ON c.id = ip.contactId
+    WHERE i.endsOn IS NOT NULL
+      AND i.occurredAt <= ${now}
+      AND (c.lastInteractionAt IS NULL OR c.lastInteractionAt < i.occurredAt)
+  `;
+  const ids = stale.map((row) => row.contactId);
+  await recomputeContactActivity(tx, ids, now);
+  return ids.length;
 }
 
 /** Every contact who took part in the given interactions. */

@@ -41,6 +41,7 @@ vi.mock("@/server/privacy/lock", () => ({
 const { createInteraction, loadInteractionForEdit, updateInteraction } = await import(
   "@/server/actions/interactions"
 );
+const { confirmQuickAdd } = await import("@/server/actions/quick-add");
 
 describe.skipIf(!hasTestDatabase)("updateInteraction", () => {
   // Captured once: `daysAgo` reads the clock, so calling it twice for what is
@@ -372,6 +373,122 @@ describe.skipIf(!hasTestDatabase)("updateInteraction", () => {
     expect(result.ok).toBe(false);
     expect((await read(id)).title).toBe("First time at 's place");
   });
+  describe("an end date", () => {
+    // 7pm on 3 December in New York, which is already the 4th in UTC.
+    const START = "2026-12-04T00:00:00.000Z";
+    const endsOnOf = async (id: string) =>
+      (await read(id)).endsOn?.toISOString().slice(0, 10) ?? null;
+
+    it("is stored on create and counted as the last contact", async () => {
+      const id = await logged({ occurredAt: START, endsOn: "2026-12-06" });
+
+      expect(await endsOnOf(id)).toBe("2026-12-06");
+      const sarah = await prisma.contact.findUniqueOrThrow({ where: { id: sarahId } });
+      // The end of the 6th in New York, and the cadence a month on from it.
+      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-07T04:59:59.999Z");
+      expect(sarah.nextTouchAt?.toISOString()).toBe("2027-01-06T04:59:59.999Z");
+    });
+
+    it("is not stored when it names the day the interaction started", async () => {
+      // The 3rd in the account's zone, though the instant is the 4th in UTC.
+      const id = await logged({ occurredAt: START, endsOn: "2026-12-03" });
+      expect(await endsOnOf(id)).toBeNull();
+    });
+
+    it("is refused before the start, and nothing is written", async () => {
+      const result = await createInteraction(
+        formOf({ contactIds: [sarahId], occurredAt: START, endsOn: "2026-12-01" }),
+      );
+
+      expect(result.ok).toBe(false);
+      expect(await prisma.interaction.count()).toBe(0);
+    });
+
+    it("is refused when it is not a date or is a mistyped year away", async () => {
+      for (const endsOn of ["soon", "2026-02-31", "2062-12-06"]) {
+        const result = await createInteraction(
+          formOf({ contactIds: [sarahId], occurredAt: START, endsOn }),
+        );
+        expect(result.ok, endsOn).toBe(false);
+      }
+      expect(await prisma.interaction.count()).toBe(0);
+    });
+
+    it("comes back in the edit form as a plain day", async () => {
+      const id = await logged({ occurredAt: START, endsOn: "2026-12-06" });
+      expect((await loadInteractionForEdit(id)).data?.endsOn).toBe("2026-12-06");
+      expect((await loadInteractionForEdit(await logged())).data?.endsOn).toBeNull();
+    });
+
+    it("survives an edit from a form that does not carry the field", async () => {
+      // The reminder moves with this column, so a caller that never rendered
+      // the box must not be able to clear it by saving something else.
+      const id = await logged({ occurredAt: START, endsOn: "2026-12-06" });
+
+      const result = await updateInteraction(
+        formOf({ id, contactIds: [sarahId], occurredAt: START, title: "Renamed" }),
+      );
+
+      expect(result.ok).toBe(true);
+      expect(await endsOnOf(id)).toBe("2026-12-06");
+    });
+
+    it("is removed by an edit that sends it blank, and the cadence falls back to the start", async () => {
+      const id = await logged({ occurredAt: START, endsOn: "2026-12-06" });
+
+      const form = formOf({ id, contactIds: [sarahId], occurredAt: START });
+      form.set("endsOn", "");
+      expect((await updateInteraction(form)).ok).toBe(true);
+
+      expect(await endsOnOf(id)).toBeNull();
+      const sarah = await prisma.contact.findUniqueOrThrow({ where: { id: sarahId } });
+      expect(sarah.lastInteractionAt?.toISOString()).toBe(START);
+    });
+
+    it("is changed by an edit, and the cadence moves with it", async () => {
+      const id = await logged({ occurredAt: START, endsOn: "2026-12-06" });
+
+      const result = await updateInteraction(
+        formOf({ id, contactIds: [sarahId], occurredAt: START, endsOn: "2026-12-08" }),
+      );
+
+      expect(result.ok).toBe(true);
+      const sarah = await prisma.contact.findUniqueOrThrow({ where: { id: sarahId } });
+      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-09T04:59:59.999Z");
+    });
+
+    it("refuses moving the start past an end the form did not resend", async () => {
+      const id = await logged({ occurredAt: START, endsOn: "2026-12-06" });
+
+      const result = await updateInteraction(
+        formOf({ id, contactIds: [sarahId], occurredAt: "2026-12-20T17:00:00.000Z" }),
+      );
+
+      expect(result.ok).toBe(false);
+      expect((await read(id)).occurredAt.toISOString()).toBe(START);
+      expect(await endsOnOf(id)).toBe("2026-12-06");
+    });
+
+    it("is saved by quick add, from the day it confirmed", async () => {
+      const result = await confirmQuickAdd(
+        formOf({ contactIds: [sarahId], date: "2026-12-03", endsOn: "2026-12-10", title: "Trip" }),
+      );
+
+      expect(result.ok).toBe(true);
+      expect(await endsOnOf(result.data!.id)).toBe("2026-12-10");
+      const sarah = await prisma.contact.findUniqueOrThrow({ where: { id: sarahId } });
+      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-11T04:59:59.999Z");
+    });
+
+    it("is refused by quick add when it falls before the day", async () => {
+      const result = await confirmQuickAdd(
+        formOf({ contactIds: [sarahId], date: "2026-12-03", endsOn: "2026-12-01", title: "Trip" }),
+      );
+
+      expect(result.ok).toBe(false);
+      expect(await prisma.interaction.count()).toBe(0);
+    });
+  });
 });
 
 describe.skipIf(!hasTestDatabase)("loadInteractionForEdit", () => {
@@ -467,4 +584,5 @@ describe.skipIf(!hasTestDatabase)("loadInteractionForEdit", () => {
 
     expect(result.ok).toBe(false);
   });
+
 });

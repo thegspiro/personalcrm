@@ -10,6 +10,7 @@ import {
 import {
   participantsOf,
   recomputeContactActivity,
+  refreshStartedSpans,
   resequenceDateEntries,
 } from "@/server/services/contact-activity";
 
@@ -263,5 +264,178 @@ describe.skipIf(!hasTestDatabase)("resequenceDateEntries", () => {
     expect(sequences[first.id]).toBe(1);
     expect(sequences[forgotten.id]).toBe(2);
     expect(sequences[second.id]).toBe(3);
+  });
+});
+
+/**
+ * Interactions with an end day — a trip, a weekend away.
+ *
+ * The end is what the cadence counts from, from the moment the interaction has
+ * started. Every case below is a way that could move a reminder to the wrong
+ * day: counting a trip that has not begun, reading the end day in the wrong
+ * zone, or never noticing that a trip logged ahead of time has now started.
+ */
+describe.skipIf(!hasTestDatabase)("recomputeContactActivity with an end date", () => {
+  /** Ahead of UTC, so a day here ends *before* it does in UTC or New York. */
+  const TZ = "Pacific/Auckland";
+  const NOW = new Date("2026-12-09T15:00:00.000Z");
+  const day = (key: string) => new Date(`${key}T00:00:00.000Z`);
+
+  let ownerId: string;
+
+  beforeEach(async () => {
+    await reset();
+    const user = await createTestUser();
+    ownerId = user.id;
+    await prisma.userPreference.create({ data: { userId: ownerId, timezone: TZ } });
+  });
+
+  async function makeContact(cadenceDays: number | null = 30) {
+    return prisma.contact.create({
+      data: { ownerId, firstName: "Sam", cadenceDays, createdAt: new Date("2025-01-01T00:00:00.000Z") },
+    });
+  }
+
+  async function log(contactIds: string[], occurredAt: Date, endsOn: string | null = null) {
+    return prisma.interaction.create({
+      data: {
+        ownerId,
+        occurredAt,
+        endsOn: endsOn ? day(endsOn) : null,
+        participants: { create: contactIds.map((contactId) => ({ contactId })) },
+      },
+    });
+  }
+
+  const recompute = (ids: string[], now = NOW) =>
+    prisma.$transaction((tx) => recomputeContactActivity(tx, ids, now));
+
+  const read = (id: string) =>
+    prisma.contact.findUniqueOrThrow({
+      where: { id },
+      select: { lastInteractionAt: true, nextTouchAt: true },
+    });
+
+  it("counts a finished trip from the end of its last day, in the owner's zone", async () => {
+    const contact = await makeContact(30);
+    await log([contact.id], new Date("2026-11-20T02:00:00.000Z"), "2026-11-27");
+    await recompute([contact.id]);
+
+    const after = await read(contact.id);
+    // The 27th ends at 11:00 UTC in Auckland (UTC+13 in November).
+    expect(after.lastInteractionAt?.toISOString()).toBe("2026-11-27T10:59:59.999Z");
+    expect(after.nextTouchAt?.toISOString()).toBe("2026-12-27T10:59:59.999Z");
+  });
+
+  it("counts the end of a trip that is still under way", async () => {
+    const contact = await makeContact(30);
+    await log([contact.id], new Date("2026-12-07T02:00:00.000Z"), "2026-12-14");
+    await recompute([contact.id]);
+
+    const after = await read(contact.id);
+    expect(after.lastInteractionAt?.toISOString()).toBe("2026-12-14T10:59:59.999Z");
+    // Not overdue while away together, and not until a cadence after parting.
+    expect(after.nextTouchAt!.getTime()).toBeGreaterThan(NOW.getTime() + 30 * 86_400_000);
+  });
+
+  it("does not count a trip that has not started, end date and all", async () => {
+    const contact = await makeContact(30);
+    const before = new Date("2026-11-01T02:00:00.000Z");
+    await log([contact.id], before);
+    await log([contact.id], new Date("2026-12-20T02:00:00.000Z"), "2026-12-27");
+    await recompute([contact.id]);
+
+    expect((await read(contact.id)).lastInteractionAt?.getTime()).toBe(before.getTime());
+  });
+
+  it("keeps a later single interaction over an older trip's end", async () => {
+    const contact = await makeContact();
+    await log([contact.id], new Date("2026-11-20T02:00:00.000Z"), "2026-11-27");
+    const coffee = new Date("2026-12-05T02:00:00.000Z");
+    await log([contact.id], coffee);
+    await recompute([contact.id]);
+
+    expect((await read(contact.id)).lastInteractionAt?.getTime()).toBe(coffee.getTime());
+  });
+
+  it("falls back to the interaction before it when the trip is deleted", async () => {
+    const contact = await makeContact();
+    const older = new Date("2026-10-01T02:00:00.000Z");
+    await log([contact.id], older);
+    const trip = await log([contact.id], new Date("2026-11-20T02:00:00.000Z"), "2026-11-27");
+    await recompute([contact.id]);
+
+    await prisma.interaction.delete({ where: { id: trip.id } });
+    await recompute([contact.id]);
+
+    expect((await read(contact.id)).lastInteractionAt?.getTime()).toBe(older.getTime());
+  });
+
+  it("leaves an interaction with no end exactly where it was", async () => {
+    const contact = await makeContact(30);
+    const when = new Date("2026-11-20T02:00:00.000Z");
+    await log([contact.id], when);
+    await recompute([contact.id]);
+
+    const after = await read(contact.id);
+    expect(after.lastInteractionAt?.getTime()).toBe(when.getTime());
+    expect(after.nextTouchAt?.getTime()).toBe(when.getTime() + 30 * 86_400_000);
+  });
+
+  it("gives each participant of a shared trip the same end", async () => {
+    const a = await makeContact();
+    const b = await makeContact();
+    await log([a.id, b.id], new Date("2026-11-20T02:00:00.000Z"), "2026-11-27");
+    await log([b.id], new Date("2026-12-01T02:00:00.000Z"));
+    await recompute([a.id, b.id]);
+
+    expect((await read(a.id)).lastInteractionAt?.toISOString()).toBe("2026-11-27T10:59:59.999Z");
+    expect((await read(b.id)).lastInteractionAt?.toISOString()).toBe("2026-12-01T02:00:00.000Z");
+  });
+
+  describe("refreshStartedSpans", () => {
+    it("picks up a trip logged ahead of time once it has started", async () => {
+      const contact = await makeContact(30);
+      const before = new Date("2026-10-01T02:00:00.000Z");
+      await log([contact.id], before);
+      await log([contact.id], new Date("2026-12-08T02:00:00.000Z"), "2026-12-15");
+      // Worked out while the trip was still ahead, as the save would have.
+      await recompute([contact.id], new Date("2026-12-01T00:00:00.000Z"));
+      expect((await read(contact.id)).lastInteractionAt?.getTime()).toBe(before.getTime());
+
+      const refreshed = await prisma.$transaction((tx) => refreshStartedSpans(tx, NOW));
+
+      expect(refreshed).toBe(1);
+      expect((await read(contact.id)).lastInteractionAt?.toISOString()).toBe(
+        "2026-12-15T10:59:59.999Z",
+      );
+    });
+
+    it("finds nothing to do on the next pass", async () => {
+      const contact = await makeContact();
+      await log([contact.id], new Date("2026-12-08T02:00:00.000Z"), "2026-12-15");
+      expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, NOW))).toBe(1);
+      expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, NOW))).toBe(0);
+    });
+
+    it("leaves alone a trip that has not started and a contact already up to date", async () => {
+      const ahead = await makeContact();
+      await log([ahead.id], new Date("2026-12-20T02:00:00.000Z"), "2026-12-27");
+      const current = await makeContact();
+      await log([current.id], new Date("2026-11-20T02:00:00.000Z"), "2026-11-27");
+      await recompute([current.id]);
+
+      expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, NOW))).toBe(0);
+      expect((await read(ahead.id)).lastInteractionAt).toBeNull();
+    });
+
+    it("does not go looking for interactions that have no end", async () => {
+      // A future-dated single interaction arriving is the gap that existed
+      // before end dates and is deliberately not widened into here.
+      const contact = await makeContact();
+      await log([contact.id], new Date("2026-12-08T02:00:00.000Z"));
+
+      expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, NOW))).toBe(0);
+    });
   });
 });

@@ -13,7 +13,7 @@
  * Pure and free of Prisma, so it unit-tests against a fixed clock.
  */
 import * as chrono from "chrono-node";
-import { calendarDateInTz, type PlainDate } from "./dates";
+import { calendarDateInTz, diffPlainDays, type PlainDate } from "./dates";
 
 export interface ParseContact {
   id: string;
@@ -81,6 +81,11 @@ export interface QuickParseResult {
   type: ParseType | null;
   /** The calendar date, in the account's timezone. Null means "now". */
   date: PlainDate | null;
+  /**
+   * The last day, when the line gave a range of days — "3-10 Dec", "Friday to
+   * Sunday". Null for a single day, and for a range of hours within one.
+   */
+  endDate: PlainDate | null;
   /** The date phrase that produced it, for showing your work. */
   dateText: string | null;
   /** Where it happened. One place, because an interaction has one. */
@@ -167,6 +172,7 @@ export function quickParse(
       unknownNames: [],
       type: null,
       date: null,
+      endDate: null,
       dateText: null,
       place: null,
       title: "",
@@ -198,7 +204,7 @@ export function quickParse(
     ),
   );
   const { type, withoutType } = extractType(known.withoutPlace, context.types);
-  const { date, dateText, withoutDate } = extractDate(
+  const { date, endDate, dateText, withoutDate } = extractDate(
     withoutType,
     context.now,
     context.timeZone,
@@ -227,6 +233,7 @@ export function quickParse(
     unknownNames,
     type,
     date,
+    endDate,
     dateText,
     place: proposed.place,
     title,
@@ -241,17 +248,26 @@ export function quickParse(
  *
  * `forwardDate: false` matters: a bare "Tuesday" while backfilling means the
  * Tuesday just gone, not the one coming. Logging is mostly about the past.
+ *
+ * A phrase naming two days — "3-10 Dec", "last Friday to Sunday" — is a start
+ * and an end, and the end is kept only when it falls on a later day: "10-11am
+ * yesterday" is a range too, of hours, and is one day's coffee.
  */
 function extractDate(
   text: string,
   now: Date,
   timeZone: string,
-): { date: PlainDate | null; dateText: string | null; withoutDate: string } {
+): {
+  date: PlainDate | null;
+  endDate: PlainDate | null;
+  dateText: string | null;
+  withoutDate: string;
+} {
   // chrono works in the server's local zone, so ask it to reason relative to
   // the account's "now" and then read the answer back in the account's zone.
   const results = chrono.parse(text, now, { forwardDate: false });
   if (results.length === 0)
-    return { date: null, dateText: null, withoutDate: text };
+    return { date: null, endDate: null, dateText: null, withoutDate: text };
 
   // The longest match wins: "last Tuesday" beats "Tuesday".
   const best = results.reduce((a, b) =>
@@ -259,7 +275,7 @@ function extractDate(
   );
   const parsed = best.date();
   if (!Number.isFinite(parsed.getTime())) {
-    return { date: null, dateText: null, withoutDate: text };
+    return { date: null, endDate: null, dateText: null, withoutDate: text };
   }
 
   const withoutDate = (
@@ -270,8 +286,16 @@ function extractDate(
     .replace(/\s{2,}/g, " ")
     .trim();
 
+  const date = calendarDateInTz(parsed, timeZone);
+  const parsedEnd = best.end?.date();
+  const end =
+    parsedEnd && Number.isFinite(parsedEnd.getTime())
+      ? calendarDateInTz(parsedEnd, timeZone)
+      : null;
+
   return {
-    date: calendarDateInTz(parsed, timeZone),
+    date,
+    endDate: end && diffPlainDays(date, end) > 0 ? end : null,
     dateText: best.text,
     withoutDate,
   };

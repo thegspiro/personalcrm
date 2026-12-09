@@ -17,6 +17,7 @@ import {
   timeOfDay,
 } from "@/lib/format";
 import type { PlainDate } from "@/lib/dates";
+import { formatSpanEnd } from "@/lib/interaction-span";
 import type { TimelineEntry } from "@/server/queries/timeline";
 import { deleteInteraction } from "@/server/actions/interactions";
 import {
@@ -170,6 +171,7 @@ export function TimelineList({
                   {entry.occurredAt && entry.precision === "DAY" ? (
                     <span>{timeOfDay(entry.occurredAt, timezone)}</span>
                   ) : null}
+                  {entry.endsOn ? <span>until {formatSpanEnd(entry.date, entry.endsOn)}</span> : null}
                   {formatDuration(entry.durationMinutes) ? (
                     <span>{formatDuration(entry.durationMinutes)}</span>
                   ) : null}

@@ -175,6 +175,19 @@ export function EditInteractionSheet({
 
               <DateTimeField name="occurredAt" label="When" defaultValue={record.occurredAt} />
 
+              <Field
+                label="Ends (optional)"
+                htmlFor="edit-endsOn"
+                hint="For a trip or a weekend away. Your next reminder counts from this day."
+              >
+                <Input
+                  id="edit-endsOn"
+                  name="endsOn"
+                  type="date"
+                  defaultValue={record.endsOn ?? ""}
+                />
+              </Field>
+
               <Field label="Title" htmlFor="edit-title">
                 <Input
                   id="edit-title"
