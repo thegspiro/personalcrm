@@ -14,8 +14,9 @@ container stopped, so the database files are copied at rest
 APPDATA=$(docker inspect personalcrm --format '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}')
 BACKUP="$APPDATA-backup-$(date +%Y%m%d-%H%M)"
 echo "appdata: $APPDATA  backup: $BACKUP"     # stop here if appdata is empty
-docker stop personalcrm
-[ -n "$APPDATA" ] && mkdir "$BACKUP" && cp -a "$APPDATA/." "$BACKUP/" && ls "$BACKUP"
+[ -n "$APPDATA" ] && docker stop personalcrm >/dev/null \
+  && [ "$(docker inspect -f '{{.State.Running}}' personalcrm)" = false ] \
+  && mkdir "$BACKUP" && cp -a "$APPDATA/." "$BACKUP/" && ls "$BACKUP"
 ```
 
 Go on only if the last line lists `db`, `secrets.json` and `uploads`. Copying
@@ -83,20 +84,37 @@ With `APPDATA` and `BACKUP` set as in the backup step (set them by hand if the
 shell is gone):
 
 ```bash
-docker stop personalcrm
-FAILED="$APPDATA-failed-$(date +%Y%m%d-%H%M)"
-mkdir "$FAILED" && cp -a "$APPDATA/." "$FAILED/" \
-  && find "$APPDATA/" -mindepth 1 -delete \
-  && cp -a "$BACKUP/." "$APPDATA/" \
-  && docker tag personalcrm:pre-upgrade personalcrm:local && ls "$APPDATA"
+APP=$(cd -- "$APPDATA" && pwd -P) && BAK=$(cd -- "$BACKUP" && pwd -P) \
+  && docker stop personalcrm >/dev/null \
+  && [ "$(docker inspect -f '{{.State.Running}}' personalcrm)" = false ] \
+  && [ -d "$BAK/db" ] && [ -f "$BAK/secrets.json" ] \
+  && case "$BAK/" in "$APP"/*) echo "backup is inside appdata"; false ;; esac \
+  && ! awk -v p="$APP/" 'index($5, p) == 1 { print "mounted inside appdata: " $5; f = 1 } END { exit !f }' /proc/self/mountinfo \
+  && FAILED="$APP-failed-$(date +%Y%m%d-%H%M)" && mkdir "$FAILED" && cp -a "$APP/." "$FAILED/" \
+  && find "$APP/" -mindepth 1 -delete \
+  && cp -a "$BAK/." "$APP/" \
+  && docker tag personalcrm:pre-upgrade personalcrm:local \
+  && echo RESTORED && ls "$APP" \
+  || echo "STOPPED at the first step that failed; nothing after it ran"
 ```
 
-This keeps the failed state aside, empties the appdata folder and copies the
-backup into it, without renaming the folder itself — a folder that is the mount
-point of its own filesystem cannot be renamed. Each step runs only if the one
-before it succeeded, and the image is put back only once the data is, so a
-failure part-way leaves nothing half-restored to start. Go on only if the last
-line lists `db`, `secrets.json` and `uploads`.
+Nothing in the appdata folder is touched until every check has passed:
+
+- **The container is confirmed stopped.** Docker itself must report it as not
+  running. A permission or connection error fails the check, rather than
+  leaving MariaDB's files being copied and deleted while it writes them.
+- **The backup is real.** Both paths must exist, the backup must hold `db/` and
+  `secrets.json`, and it must not be the appdata folder or sit inside it. A
+  mistyped backup name stops the rollback here, with appdata intact.
+- **Nothing is mounted inside appdata.** A separate disk mounted under it (for
+  `uploads`, say) would be partly emptied and then refuse to go, leaving the
+  restore half done. Put such a mount back by hand instead.
+
+Only then is the failed state copied aside, the folder emptied and the backup
+copied in. The folder itself is never renamed, because a folder that is the
+mount point of its own filesystem cannot be. The image is put back only after
+the data is. Go on only if you see `RESTORED` and a listing with `db`,
+`secrets.json` and `uploads`.
 
 An external database is restored from its own dump at this point, again without
 starting the container.
