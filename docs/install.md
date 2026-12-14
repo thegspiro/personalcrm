@@ -4,13 +4,72 @@ Personal CRM ships as one container with MariaDB built in. There is one thing to
 map — a folder for your data — and one thing to decide: the URL you'll reach it
 on.
 
+## There is no published image — you build it
+
+No image is published to a registry yet: there is nothing to `docker pull`, and
+Personal CRM is not listed in Community Applications. Every install builds the
+image from this repository, which Docker can do straight from the GitHub URL —
+no clone, no Node, nothing else on the host:
+
+```bash
+docker build -t personalcrm:local https://github.com/thegspiro/personalcrm.git#main
+```
+
+That takes several minutes and produces `personalcrm:local`, the name every
+example below runs. CI builds the same Dockerfile and boots it on an empty
+volume on every change, so `main` is what has passed that check.
+
 ## Unraid
 
-Search **Personal CRM** in Community Applications, or add the template manually:
+Two ways, both ending in one container and one appdata folder.
 
+### Compose Manager (recommended)
+
+With the **Compose Manager** plugin installed, add a stack named `personalcrm`
+and give it this file. Compose builds the image itself, so there is no separate
+build step, and upgrading is one command ([upgrade.md](upgrade.md)).
+
+```yaml
+services:
+  personalcrm:
+    build:
+      context: https://github.com/thegspiro/personalcrm.git#main
+    image: personalcrm:local
+    container_name: personalcrm
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      PUID: "99"
+      PGID: "100"
+      TZ: "America/New_York"
+      DISABLE_SIGNUP: "false"
+      # APP_URL: "https://crm.example.com"
+    volumes:
+      - /mnt/user/appdata/personalcrm:/config
 ```
-https://raw.githubusercontent.com/thegspiro/personalcrm/main/unraid/personalcrm.xml
+
+Every variable in the table below can go under `environment:`. Change the left
+side of `ports:` to serve on another host port.
+
+### Docker template
+
+Build the image first, from the Unraid terminal, with the `docker build` command
+above. Then save the template where Unraid keeps your own templates:
+
+```bash
+curl -fsSL -o /boot/config/plugins/dockerMan/templates-user/my-personalcrm.xml \
+  https://raw.githubusercontent.com/thegspiro/personalcrm/main/unraid/personalcrm.xml
 ```
+
+On the **Docker** tab, choose **Add Container**, pick **personalcrm** from the
+**Template** list, review the settings below and click **Apply**.
+
+The template runs `personalcrm:local`. Unraid pulls an image on **Apply** only
+when it is not already on the server, so the build has to come first — without
+it, Apply fails trying to pull a name no registry has. For the same reason the
+Docker tab's update check cannot see new versions; [upgrade.md](upgrade.md) has
+the rebuild.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -25,13 +84,15 @@ https://raw.githubusercontent.com/thegspiro/personalcrm/main/unraid/personalcrm.
 
 ## Plain Docker
 
+Build the image as above, then:
+
 ```bash
 docker run -d --name personalcrm \
   -e PUID=99 -e PGID=100 -e TZ=America/New_York \
   -e APP_URL=http://localhost:3000 \
   -v /path/to/appdata:/config \
   -p 3000:3000 \
-  ghcr.io/thegspiro/personalcrm:latest
+  personalcrm:local
 ```
 
 ## Docker Compose
