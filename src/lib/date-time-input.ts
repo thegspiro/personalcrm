@@ -1,9 +1,12 @@
 import {
   type PlainDate,
   addPlainDays,
+  calendarDateInTz,
   clampPlainDate,
   parsePlainDate,
   plainDateKey,
+  zonedMinuteOfDay,
+  zonedTimeOfDay,
 } from "@/lib/dates";
 
 /**
@@ -70,6 +73,36 @@ export function localDateTimeFromDate(instant: Date): LocalDateTime | null {
     hour: instant.getHours(),
     minute: instant.getMinutes(),
   };
+}
+
+/**
+ * The wall clock an instant reads as in `timeZone` — the account's, which is
+ * the zone a submitted value is read back in.
+ *
+ * The two have to be the same zone. A field that shows a stored instant on the
+ * browser's clock and has it read back on another moves the record by the
+ * difference every time an edit form is saved, without anyone touching the
+ * time.
+ */
+export function localDateTimeInTz(instant: Date, timeZone: string): LocalDateTime | null {
+  if (Number.isNaN(instant.getTime())) return null;
+  const minute = zonedMinuteOfDay(instant, timeZone);
+  return {
+    date: calendarDateInTz(instant, timeZone),
+    hour: Math.floor(minute / 60),
+    minute: minute % 60,
+  };
+}
+
+/**
+ * The instant a wall clock names in `timeZone`.
+ *
+ * `zonedTimeOfDay` settles the two days a year that are not 24 hours long: a
+ * time in the repeated hour takes the first of the two, one in the skipped
+ * hour lands an hour on, the way calendar apps place it.
+ */
+export function instantInTz(value: LocalDateTime, timeZone: string): Date {
+  return zonedTimeOfDay(clampPlainDate(value.date), value.hour * 60 + value.minute, timeZone);
 }
 
 /** Move whole days and keep the time of day, across DST and across a year end. */

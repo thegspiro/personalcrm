@@ -2311,7 +2311,7 @@ export async function completePlan(form: FormData): Promise<ActionResult> {
   // irreversibly, and at a moment the caller did not ask for. The same stance
   // `planFields` takes on a malformed day.
   const overrideRaw = str(form, "occurredAt");
-  const override = instant(form, "occurredAt");
+  const override = instant(form, "occurredAt", timezone);
   if (overrideRaw && !override) return fail("That is not a date and time.");
 
   const candidate = override ?? scheduledAt ?? now;

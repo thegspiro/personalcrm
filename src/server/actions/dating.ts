@@ -333,7 +333,7 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
   if (!contactId) return fail("Missing contact.");
   if (!(await assertOwned(ownerId, contactId))) return fail("Contact not found.");
 
-  const occurredAt = instant(form, "occurredAt") ?? new Date();
+  const occurredAt = instant(form, "occurredAt", timezone) ?? new Date();
   const ends = resolveEndsOn(str(form, "endsOn"), occurredAt, timezone);
   if (!ends.ok) return fail(ends.error);
   const dateType = await findTermBySlug(ownerId, "INTERACTION_TYPE", "date");
@@ -447,7 +447,7 @@ export async function updateDateEntry(form: FormData): Promise<ActionResult> {
   });
   if (!existing) return fail("Not found.");
 
-  const occurredAt = instant(form, "occurredAt");
+  const occurredAt = instant(form, "occurredAt", timezone);
   // Checked against the start this save leaves behind, and kept when the form
   // does not carry the field — the same two rules as `updateInteraction`.
   const ends = resolveEndsOn(

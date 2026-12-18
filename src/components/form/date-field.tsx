@@ -41,6 +41,7 @@ import {
   type PlainDate,
 } from "@/lib/dates";
 import type { WeekStart } from "@/lib/calendar-grid";
+import { useAccountTimezone } from "@/components/providers/account-timezone";
 import { useWeekStart } from "@/components/providers/week-start";
 import { CalendarPicker, focusSelectedDay } from "@/components/form/calendar-picker";
 import {
@@ -48,6 +49,7 @@ import {
   formatLocalDateTime,
   formatLocalDateTimeLabel,
   localDateTimeFromDate,
+  localDateTimeInTz,
   localTimeValue,
   shiftLocalDays,
   withLocalDate,
@@ -460,7 +462,12 @@ export function DateTimeField({
   weekStartsOn?: WeekStart;
   className?: string;
 }) {
-  const [value, setValue] = React.useState<LocalDateTime>(() => readDefault(defaultValue));
+  // The zone the server will read the submitted value in. Everything this
+  // field turns from an instant into a wall clock goes through it.
+  const timeZone = useAccountTimezone();
+  const [value, setValue] = React.useState<LocalDateTime>(() =>
+    readDefault(defaultValue, timeZone),
+  );
   const [open, setOpen] = React.useState(false);
   // Read when the popover opens rather than during render: the field is a
   // client component that Next also renders on the server, and a clock read
@@ -514,7 +521,7 @@ export function DateTimeField({
       <Popover
         open={open}
         onOpenChange={(next) => {
-          if (next) setToday(todayPlain());
+          if (next) setToday(nowLocal(timeZone).date);
           setOpen(next);
         }}
       >
@@ -603,7 +610,7 @@ export function DateTimeField({
       </Popover>
 
       <div className="flex flex-wrap gap-1.5 pt-0.5">
-        <PresetChip label="Now" onClick={() => setValue(nowLocal())} />
+        <PresetChip label="Now" onClick={() => setValue(nowLocal(timeZone))} />
         <PresetChip label="−1 day" onClick={() => shiftDays(-1)} />
         <PresetChip label="−1 week" onClick={() => shiftDays(-7)} />
         <PresetChip label="−1 month" onClick={() => shiftDays(-30)} />
@@ -625,18 +632,29 @@ function PresetChip({ label, onClick }: { label: string; onClick: () => void }) 
   );
 }
 
-/** The browser's wall clock, to the minute. */
-function nowLocal(): LocalDateTime {
+/**
+ * An instant as a wall clock: in the account's zone, or the browser's own for
+ * a field rendered outside the app shell, where there is no account to ask.
+ */
+function wallClock(instant: Date, timeZone: string | null): LocalDateTime | null {
+  return timeZone ? localDateTimeInTz(instant, timeZone) : localDateTimeFromDate(instant);
+}
+
+/** Now, to the minute. */
+function nowLocal(timeZone: string | null): LocalDateTime {
   // Never null: `new Date()` is always a valid instant.
-  return localDateTimeFromDate(new Date()) as LocalDateTime;
+  return wallClock(new Date(), timeZone) as LocalDateTime;
 }
 
 /**
  * What the field starts on. Now, unless the caller names a moment — a record
  * being edited always does, and everything else is being logged as it happens.
  */
-function readDefault(value: Date | string | null | undefined): LocalDateTime {
-  if (!value) return nowLocal();
+function readDefault(
+  value: Date | string | null | undefined,
+  timeZone: string | null,
+): LocalDateTime {
+  if (!value) return nowLocal(timeZone);
   const instant = typeof value === "string" ? new Date(value) : value;
-  return localDateTimeFromDate(instant) ?? nowLocal();
+  return wallClock(instant, timeZone) ?? nowLocal(timeZone);
 }
