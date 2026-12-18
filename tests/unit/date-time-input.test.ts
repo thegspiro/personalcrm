@@ -1,10 +1,14 @@
+import * as chrono from "chrono-node";
 import { describe, expect, it } from "vitest";
 import {
   formatLocalDateTime,
   formatLocalDateTimeLabel,
+  instantInTz,
   localDateTimeFromDate,
+  localDateTimeInTz,
   localTimeValue,
   parseLocalDateTime,
+  parsingReference,
   shiftLocalDays,
   withLocalDate,
   withLocalTime,
@@ -136,5 +140,73 @@ describe("replacing one half of the value", () => {
     for (const raw of ["", "18", "18:", "1845", "25:00", "18:61"]) {
       expect(withLocalTime(NOON, raw)).toBeNull();
     }
+  });
+});
+
+describe("a wall clock in the account's zone", () => {
+  const NY = "America/New_York";
+
+  it("reads an instant on the account's clock, whatever zone the code runs in", () => {
+    // 00:30 UTC on the 4th is 7:30 the evening before in New York.
+    expect(localDateTimeInTz(new Date("2026-12-04T00:30:00.000Z"), NY)).toEqual({
+      date: { year: 2026, month: 12, day: 3 },
+      hour: 19,
+      minute: 30,
+    });
+    expect(localDateTimeInTz(new Date("nonsense"), NY)).toBeNull();
+  });
+
+  it("turns the wall clock back into the same instant", () => {
+    const evening = { date: { year: 2026, month: 12, day: 3 }, hour: 19, minute: 30 };
+    expect(instantInTz(evening, NY).toISOString()).toBe("2026-12-04T00:30:00.000Z");
+    // And in a zone the other side of the date line from it.
+    expect(instantInTz(evening, "Pacific/Auckland").toISOString()).toBe(
+      "2026-12-03T06:30:00.000Z",
+    );
+  });
+
+  it("round-trips, so saving an edit form untouched moves nothing", () => {
+    for (const iso of [
+      "2026-07-01T03:15:00.000Z",
+      "2026-12-31T23:59:00.000Z",
+      // Either side of New York's spring-forward and fall-back.
+      "2026-03-08T06:30:00.000Z",
+      "2026-03-08T07:30:00.000Z",
+      "2026-11-01T05:30:00.000Z",
+    ]) {
+      const wall = localDateTimeInTz(new Date(iso), NY)!;
+      expect(instantInTz(wall, NY).toISOString()).toBe(iso);
+    }
+  });
+
+  it("places a time in the skipped hour an hour on, and the repeated hour first", () => {
+    // 02:30 on 8 March 2026 does not happen in New York.
+    expect(
+      instantInTz({ date: { year: 2026, month: 3, day: 8 }, hour: 2, minute: 30 }, NY).toISOString(),
+    ).toBe("2026-03-08T07:30:00.000Z");
+    // 01:30 on 1 November happens twice; the first is still on daylight time.
+    expect(
+      instantInTz({ date: { year: 2026, month: 11, day: 1 }, hour: 1, minute: 30 }, NY).toISOString(),
+    ).toBe("2026-11-01T05:30:00.000Z");
+  });
+});
+
+describe("the day a typed phrase is read against", () => {
+  it("is the account's today, so \"yesterday\" agrees with stepping back a day", () => {
+    // 02:00 UTC on the 4th: still the 3rd in New York, already the 4th in UTC.
+    const now = new Date("2026-12-04T02:00:00.000Z");
+    const reference = parsingReference(now, "America/New_York");
+    const typed = chrono.parse("yesterday", reference, { forwardDate: false })[0].start;
+    const stepped = shiftLocalDays(localDateTimeInTz(now, "America/New_York")!, -1);
+
+    expect({ year: typed.get("year"), month: typed.get("month"), day: typed.get("day") }).toEqual(
+      stepped.date,
+    );
+    expect(stepped.date.day).toBe(2);
+  });
+
+  it("is the bare instant where there is no account zone to ask", () => {
+    const now = new Date("2026-12-04T02:00:00.000Z");
+    expect(parsingReference(now, null)).toBe(now);
   });
 });

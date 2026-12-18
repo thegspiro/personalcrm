@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestUser, daysAgo, hasTestDatabase, prisma, reset } from "./db";
 
 /**
@@ -373,6 +373,51 @@ describe.skipIf(!hasTestDatabase)("updateInteraction", () => {
     expect(result.ok).toBe(false);
     expect((await read(id)).title).toBe("First time at 's place");
   });
+  describe("a start time as the form sends it", () => {
+    // The picker submits a wall clock with no zone. It is the account's clock
+    // — New York here — and not the server's. The suite normally runs with the
+    // server on the account's zone, where the two cannot be told apart, so the
+    // server is moved to Los Angeles for these: read on its clock, 11:30pm is
+    // three hours later and a different day.
+    const serverZone = process.env.TZ;
+    beforeAll(() => {
+      process.env.TZ = "America/Los_Angeles";
+    });
+    afterAll(() => {
+      if (serverZone === undefined) delete process.env.TZ;
+      else process.env.TZ = serverZone;
+    });
+
+    it("reads a wall clock in the account's zone on create and on edit", async () => {
+      const id = await logged({ occurredAt: "2026-12-03T23:30" });
+      expect((await read(id)).occurredAt.toISOString()).toBe("2026-12-04T04:30:00.000Z");
+
+      const result = await updateInteraction(
+        formOf({
+          id,
+          contactIds: [sarahId],
+          typeId: coffeeId,
+          occurredAt: "2026-07-01T08:15",
+          title: "Moved to the summer",
+        }),
+      );
+      expect(result.ok).toBe(true);
+      expect((await read(id)).occurredAt.toISOString()).toBe("2026-07-01T12:15:00.000Z");
+    });
+
+    it("keeps a next-day end for a start late in the account's evening", async () => {
+      // Read in a zone west of the account, 11:30pm on the 3rd became the 4th
+      // and an end on the 4th was dropped as the same day.
+      const id = await logged({ occurredAt: "2026-12-03T23:30", endsOn: "2026-12-04" });
+      expect((await read(id)).endsOn?.toISOString().slice(0, 10)).toBe("2026-12-04");
+    });
+
+    it("still takes a value that names its own offset as that instant", async () => {
+      const id = await logged({ occurredAt: "2026-12-03T23:30:00+01:00" });
+      expect((await read(id)).occurredAt.toISOString()).toBe("2026-12-03T22:30:00.000Z");
+    });
+  });
+
   describe("an end date", () => {
     // 7pm on 3 December in New York, which is already the 4th in UTC.
     const START = "2026-12-04T00:00:00.000Z";
@@ -384,9 +429,9 @@ describe.skipIf(!hasTestDatabase)("updateInteraction", () => {
 
       expect(await endsOnOf(id)).toBe("2026-12-06");
       const sarah = await prisma.contact.findUniqueOrThrow({ where: { id: sarahId } });
-      // The end of the 6th in New York, and the cadence a month on from it.
-      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-07T04:59:59.999Z");
-      expect(sarah.nextTouchAt?.toISOString()).toBe("2027-01-06T04:59:59.999Z");
+      // Noon on the 6th in New York, and the cadence a month on from it.
+      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-06T17:00:00.000Z");
+      expect(sarah.nextTouchAt?.toISOString()).toBe("2027-01-05T17:00:00.000Z");
     });
 
     it("is not stored when it names the day the interaction started", async () => {
@@ -454,7 +499,7 @@ describe.skipIf(!hasTestDatabase)("updateInteraction", () => {
 
       expect(result.ok).toBe(true);
       const sarah = await prisma.contact.findUniqueOrThrow({ where: { id: sarahId } });
-      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-09T04:59:59.999Z");
+      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-08T17:00:00.000Z");
     });
 
     it("refuses moving the start past an end the form did not resend", async () => {
@@ -477,7 +522,7 @@ describe.skipIf(!hasTestDatabase)("updateInteraction", () => {
       expect(result.ok).toBe(true);
       expect(await endsOnOf(result.data!.id)).toBe("2026-12-10");
       const sarah = await prisma.contact.findUniqueOrThrow({ where: { id: sarahId } });
-      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-11T04:59:59.999Z");
+      expect(sarah.lastInteractionAt?.toISOString()).toBe("2026-12-10T17:00:00.000Z");
     });
 
     it("is refused by quick add when it falls before the day", async () => {

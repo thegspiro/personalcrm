@@ -280,6 +280,21 @@ test("the date-and-time calendar is accessible", async ({ page }) => {
   await page.getByRole("button", { name: "Log an interaction" }).click();
   await page.getByRole("dialog").getByLabel("When").click();
   await expect(page.getByRole("grid")).toBeVisible();
+  // The popover fades in, and the grid is "visible" from the first frame of
+  // it. Scanned then, every colour inside is measured part-way to its own
+  // value — 4.49 against a threshold of 4.5 — which is a reading of the fade,
+  // not of the palette. Wait until nothing above the grid is still translucent.
+  // (Not `animation.finished`: the page also runs animations that never end.)
+  await expect
+    .poll(() =>
+      page.getByRole("grid").evaluate((grid) => {
+        for (let node: Element | null = grid; node; node = node.parentElement) {
+          if (getComputedStyle(node).opacity !== "1") return false;
+        }
+        return true;
+      }),
+    )
+    .toBe(true);
 
   await scan(page, "the date-and-time calendar");
 });

@@ -1,6 +1,12 @@
 import "server-only";
 import { z } from "zod";
 import { getUserContext } from "@/server/user/context";
+import {
+  formatLocalDateTime,
+  instantInTz,
+  localDateTimeInTz,
+  parseLocalDateTime,
+} from "@/lib/date-time-input";
 import { parsePlainDate, plainDateToDb } from "@/lib/dates";
 import { normalizeToPrecision, type DatePrecision } from "@/lib/date-precision";
 
@@ -89,11 +95,41 @@ export function strList(form: FormData, key: string): string[] {
     .filter(Boolean);
 }
 
-/** A DateTime the user picked, e.g. when an interaction happened. */
-export function instant(form: FormData, key: string): Date | undefined {
+/**
+ * A DateTime the user picked, e.g. when an interaction happened.
+ *
+ * `DateTimeField` submits a wall clock with no zone — `2026-12-03T19:30` — and
+ * that is read in `timeZone`, the account's. It used to go to `new Date()`,
+ * which reads it in the *server's* zone: on a container left at UTC, half past
+ * seven in the evening in New York was stored as half past two that afternoon,
+ * and near midnight it was a different day, which is what an end date and the
+ * cadence are counted from. Invariant 2 — the account's zone, never
+ * `process.env.TZ`.
+ *
+ * A value that names its own offset (`…Z`, `…+02:00`) is an instant already
+ * and is taken as one.
+ *
+ * `existing` is what an edit is replacing. A wall clock says less than an
+ * instant does — it has no seconds, and in the hour the clocks go back it
+ * names two moments — so a form that sends back the clock the stored value
+ * already reads as has not changed the time, and the stored instant is kept
+ * whole. Otherwise retitling something from the second 1:30 of that night
+ * would move it to the first.
+ */
+export function instant(
+  form: FormData,
+  key: string,
+  timeZone: string,
+  existing?: Date | null,
+): Date | undefined {
   const raw = str(form, key);
   if (!raw) return undefined;
-  const parsed = new Date(raw);
+  const local = parseLocalDateTime(raw);
+  if (local && existing) {
+    const shown = localDateTimeInTz(existing, timeZone);
+    if (shown && formatLocalDateTime(shown) === formatLocalDateTime(local)) return existing;
+  }
+  const parsed = local ? instantInTz(local, timeZone) : new Date(raw);
   return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 }
 

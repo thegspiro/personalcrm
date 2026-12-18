@@ -5,6 +5,11 @@ import {
   resequenceDateEntries,
 } from "@/server/services/contact-activity";
 import { RENDERED_FIELDS_INPUT, fieldInputName } from "@/lib/custom-fields";
+import { formatLocalDateTime, localDateTimeInTz } from "@/lib/date-time-input";
+import { calendarDateInTz } from "@/lib/dates";
+
+/** The zone the mocked account below is in. */
+const ACCOUNT_ZONE = "America/New_York";
 
 const actionState = vi.hoisted(() => ({ ownerId: "", locked: false }));
 vi.mock("@/server/db/client", async () => ({ prisma: (await import("./db")).prisma }));
@@ -115,6 +120,50 @@ describe.skipIf(!hasTestDatabase)("dating", () => {
     expect(timelineCount).toBe(1);
   });
 
+  it("puts a late-evening first date on the profile under the account's day", async () => {
+    // 11:30pm on 3 December on the account's clock is already the 4th in UTC,
+    // and the UTC day is what the profile used to be given.
+    const contact = await makeRomantic();
+    const zone = ACCOUNT_ZONE;
+    const local = "2026-12-03T23:30";
+    const created = await createDateEntry(actionForm({ contactId: contact.id, occurredAt: local }));
+    expect(created.ok).toBe(true);
+
+    const stored = await prisma.dateEntry.findUniqueOrThrow({
+      where: { id: created.data!.id },
+      select: { interaction: { select: { occurredAt: true } } },
+    });
+    expect(calendarDateInTz(stored.interaction.occurredAt, zone)).toEqual({
+      year: 2026,
+      month: 12,
+      day: 3,
+    });
+    const profile = await prisma.romanticProfile.findUniqueOrThrow({
+      where: { contactId: contact.id },
+    });
+    expect(profile.firstDateOn?.toISOString().slice(0, 10)).toBe("2026-12-03");
+  });
+
+  it("keeps the stored instant when an edit sends back the clock it already shows", async () => {
+    // The second 1:30 of the night New York's clocks go back. The picker can
+    // only say "1:30", which read fresh is the first of the two.
+    const contact = await makeRomantic();
+    const second = new Date("2026-11-01T06:30:20.000Z");
+    const entry = await logDate(contact.id, second);
+    const shown = localDateTimeInTz(second, ACCOUNT_ZONE)!;
+
+    const result = await updateDateEntry(
+      actionForm({ id: entry.id, occurredAt: formatLocalDateTime(shown), nextTimeNotes: "Again." }),
+    );
+    expect(result.ok).toBe(true);
+
+    const stored = await prisma.dateEntry.findUniqueOrThrow({
+      where: { id: entry.id },
+      select: { interaction: { select: { occurredAt: true } } },
+    });
+    expect(stored.interaction.occurredAt.toISOString()).toBe(second.toISOString());
+  });
+
   it("create and update persist nullable post-date reflections", async () => {
     const contact = await makeRomantic();
     const created = await createDateEntry(actionForm({
@@ -173,6 +222,31 @@ describe.skipIf(!hasTestDatabase)("dating", () => {
     cleared.set("endsOn", "");
     expect((await updateDateEntry(cleared)).ok).toBe(true);
     expect(await endsOn()).toBeNull();
+  });
+
+  it("changing a date's end recomputes everyone on the interaction, not only the date", async () => {
+    // The timeline's edit sheet can add a second person to a date's
+    // interaction. Shortening the date from the dating log then has to move
+    // their last contact too, or their reminder stays counted from the old end.
+    const contact = await makeRomantic();
+    const friend = await prisma.contact.create({ data: { ownerId, firstName: "Third", cadenceDays: 30 } });
+    const created = await createDateEntry(actionForm({
+      contactId: contact.id,
+      occurredAt: "2026-06-05T22:00:00.000Z",
+      endsOn: "2026-06-09",
+    }));
+    if (!created.ok) throw new Error(created.error);
+    const entry = await prisma.dateEntry.findUniqueOrThrow({ where: { id: created.data!.id } });
+    await prisma.interactionParticipant.create({
+      data: { ownerId, interactionId: entry.interactionId, contactId: friend.id },
+    });
+    await prisma.$transaction((tx) => recomputeContactActivity(tx, [friend.id]));
+    const before = await prisma.contact.findUniqueOrThrow({ where: { id: friend.id } });
+
+    expect((await updateDateEntry(actionForm({ id: entry.id, endsOn: "2026-06-07" }))).ok).toBe(true);
+
+    const after = await prisma.contact.findUniqueOrThrow({ where: { id: friend.id } });
+    expect(before.lastInteractionAt!.getTime() - after.lastInteractionAt!.getTime()).toBe(2 * 86_400_000);
   });
 
   it("saves a custom field on a date edit, not only on create", async () => {

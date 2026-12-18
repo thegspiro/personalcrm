@@ -149,6 +149,38 @@ test("a private contact is withheld from the response while locked", async ({ pa
   ).toBeVisible();
 });
 
+
+test("the end day of something under way is withheld while locked", async ({ page }) => {
+  // A contact's stored last contact is worked out over every interaction,
+  // private ones included, so "Together until …" could name the end of a trip
+  // the lock is hiding. Locked, the person reads as spoken to today instead,
+  // and the wording is absent from the response, not merely from the screen.
+  await ensureSignedIn(page);
+  const person = `Ondine${STAMP.replace(/[^a-z0-9]/gi, "")}${test.info().project.name}`;
+  const url = await createContact(page, person);
+  const endDay = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+
+  await page.goto("/");
+  await page.getByLabel("Describe what happened").fill(`trip with ${person}`);
+  await page.getByRole("button", { name: "Read" }).click();
+  const form = page.locator("form").filter({ hasText: "From " }).first();
+  await form.getByLabel("Ends (optional)").fill(endDay);
+  await form.getByRole("button", { name: "Log it" }).click();
+  await expect(page.getByText("Logged")).toBeVisible();
+
+  // A fresh session, so the lock is closed.
+  await page.goto(url);
+  await expect(page.getByText("Spoke today")).toBeVisible();
+  expect(await (await page.request.get(url)).text()).not.toContain("Together until");
+
+  await page.goto("/unlock?next=/");
+  await page.getByLabel("PIN").fill(PIN);
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await page.waitForURL("/");
+  await page.goto(url);
+  await expect(page.getByText(/Together until /).first()).toBeVisible();
+});
+
 test("a gift for a private contact is withheld from the gifts list while locked", async ({
   page,
 }) => {
