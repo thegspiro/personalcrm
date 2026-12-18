@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { computeNextTouchAt } from "@/lib/cadence";
-import { plainDateFromDb } from "@/lib/dates";
+import { endOfDayInTz, plainDateFromDb } from "@/lib/dates";
 import { lastContactInstant, spanContactInstant } from "@/lib/interaction-span";
 
 type Tx = Prisma.TransactionClient;
@@ -152,14 +152,31 @@ async function ownerTimezones(tx: Tx, ownerIds: string[]): Promise<Map<string, s
  * have, so the query is a deliberately loose prefilter — two days covers every
  * zone's reading of a calendar day — and the exact comparison is made here.
  *
+ * It also repairs what an earlier rule left behind. An end day used to count
+ * as its last millisecond rather than its noon, and a contact stored that way
+ * is not "earlier than" anything, so the check above passes it by and its
+ * reminder stays wherever the old arithmetic put it — a day late when the
+ * cadence crosses a spring-forward. A stored last contact sitting on exactly
+ * that millisecond is recomputed, but only while its reminder is more than
+ * `LEGACY_REPAIR_MARGIN_MS` off: a reminder's delivery key is the full
+ * `nextTouchAt` timestamp, so moving one that is due, or already sent, would
+ * send it a second time. Being a day late is the smaller harm of the two.
+ *
  * Called from the hourly scheduler; returns how many contacts were stale.
  */
 export async function refreshStartedSpans(tx: Tx, now: Date = new Date()): Promise<number> {
   const candidates = await tx.$queryRaw<
-    Array<{ contactId: string; ownerId: string; lastInteractionAt: Date | null; endsOn: Date }>
+    Array<{
+      contactId: string;
+      ownerId: string;
+      lastInteractionAt: Date | null;
+      nextTouchAt: Date | null;
+      endsOn: Date;
+    }>
   >`
     SELECT ip.contactId AS contactId, c.ownerId AS ownerId,
-           c.lastInteractionAt AS lastInteractionAt, MAX(i.endsOn) AS endsOn
+           c.lastInteractionAt AS lastInteractionAt, c.nextTouchAt AS nextTouchAt,
+           MAX(i.endsOn) AS endsOn
     FROM Interaction i
     JOIN InteractionParticipant ip ON ip.interactionId = i.id
     JOIN Contact c ON c.id = ip.contactId
@@ -167,24 +184,35 @@ export async function refreshStartedSpans(tx: Tx, now: Date = new Date()): Promi
       AND i.occurredAt <= ${now}
       AND (c.lastInteractionAt IS NULL
            OR c.lastInteractionAt < DATE_ADD(i.endsOn, INTERVAL 2 DAY))
-    GROUP BY ip.contactId, c.ownerId, c.lastInteractionAt
+    GROUP BY ip.contactId, c.ownerId, c.lastInteractionAt, c.nextTouchAt
   `;
   if (candidates.length === 0) return 0;
 
   const timezones = await ownerTimezones(tx, candidates.map((row) => row.ownerId));
   const stale = candidates
     .filter((row) => {
-      const counted = spanContactInstant(
-        plainDateFromDb(new Date(row.endsOn)),
-        timezones.get(row.ownerId) ?? FALLBACK_TIMEZONE,
-      );
-      return !row.lastInteractionAt || new Date(row.lastInteractionAt).getTime() < counted.getTime();
+      const timeZone = timezones.get(row.ownerId) ?? FALLBACK_TIMEZONE;
+      const counted = spanContactInstant(plainDateFromDb(new Date(row.endsOn)), timeZone);
+      if (!row.lastInteractionAt) return true;
+      const stored = new Date(row.lastInteractionAt).getTime();
+      if (stored < counted.getTime()) return true;
+      const reminderIsFarOff =
+        !row.nextTouchAt ||
+        new Date(row.nextTouchAt).getTime() > now.getTime() + LEGACY_REPAIR_MARGIN_MS;
+      return reminderIsFarOff && stored === endOfDayInTz(counted, timeZone).getTime();
     })
     .map((row) => row.contactId);
 
   await recomputeContactActivity(tx, stale, now);
   return stale.length;
 }
+
+/**
+ * How far ahead a reminder has to be before `refreshStartedSpans` will move it
+ * off the old end-of-day rule. A cadence reminder goes out from the start of
+ * its local day; two days clears that in every timezone, on a 25-hour day too.
+ */
+const LEGACY_REPAIR_MARGIN_MS = 2 * 86_400_000;
 
 /** Every contact who took part in the given interactions. */
 export async function participantsOf(tx: Tx, interactionIds: string[]): Promise<string[]> {

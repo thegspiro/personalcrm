@@ -462,6 +462,56 @@ describe.skipIf(!hasTestDatabase)("recomputeContactActivity with an end date", (
       expect((await read(ahead.id)).lastInteractionAt).toBeNull();
     });
 
+    describe("a last contact stored under the old end-of-day rule", () => {
+      // A trip ending 1 December in Auckland (UTC+13): the old rule stored its
+      // last millisecond, the current one its noon.
+      const LEGACY = new Date("2026-12-01T10:59:59.999Z");
+      const NOON = "2026-11-30T23:00:00.000Z";
+
+      async function legacyContact(cadenceDays: number) {
+        const contact = await makeContact(cadenceDays);
+        await log([contact.id], new Date("2026-11-25T02:00:00.000Z"), "2026-12-01");
+        const nextTouchAt = new Date(LEGACY.getTime() + cadenceDays * 86_400_000);
+        await prisma.contact.update({
+          where: { id: contact.id },
+          data: { lastInteractionAt: LEGACY, nextTouchAt },
+        });
+        return { contact, nextTouchAt };
+      }
+
+      it("is moved to noon while the reminder is still well ahead", async () => {
+        const { contact } = await legacyContact(30);
+
+        expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, NOW))).toBe(1);
+
+        const after = await read(contact.id);
+        expect(after.lastInteractionAt?.toISOString()).toBe(NOON);
+        expect(after.nextTouchAt?.toISOString()).toBe("2026-12-30T23:00:00.000Z");
+        expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, NOW))).toBe(0);
+      });
+
+      it("is left alone once the reminder is due, so it is not sent twice", async () => {
+        // The delivery key is the full nextTouchAt timestamp: moving one that
+        // has gone out would make it a new reminder.
+        const now = new Date("2026-12-10T00:00:00.000Z");
+        const { contact, nextTouchAt } = await legacyContact(7);
+
+        expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, now))).toBe(0);
+
+        const after = await read(contact.id);
+        expect(after.lastInteractionAt?.getTime()).toBe(LEGACY.getTime());
+        expect(after.nextTouchAt?.getTime()).toBe(nextTouchAt.getTime());
+      });
+
+      it("is left alone when the reminder is inside the two-day margin", async () => {
+        const now = new Date("2026-12-07T00:00:00.000Z");
+        const { contact } = await legacyContact(7);
+
+        expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, now))).toBe(0);
+        expect((await read(contact.id)).lastInteractionAt?.getTime()).toBe(LEGACY.getTime());
+      });
+    });
+
     it("does not go looking for interactions that have no end", async () => {
       // A future-dated single interaction arriving is the gap that existed
       // before end dates and is deliberately not widened into here.

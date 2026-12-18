@@ -290,7 +290,7 @@ function extractDate(
 
   return {
     date,
-    endDate: rangeEnd(best, date),
+    endDate: rangeEnd(best, date, timeZone),
     dateText: best.text,
     withoutDate,
   };
@@ -306,9 +306,22 @@ function extractDate(
  * different days, and a one-hour call would have been proposed as an overnight
  * stay. How many days the phrase spans is a fact about the phrase, so it is
  * counted there and carried onto the start this reading already settled on.
+ *
+ * The one exception is a phrase that names its own zone at both ends. Then
+ * chrono's instants are exact rather than guessed from the server's zone, and
+ * it is the phrase's calendar days that mislead: "Dec 3 11pm UTC to Dec 4 1am
+ * UTC" is one afternoon in Los Angeles, not two days.
  */
-function rangeEnd(result: chrono.ParsedResult, start: PlainDate): PlainDate | null {
+function rangeEnd(
+  result: chrono.ParsedResult,
+  start: PlainDate,
+  timeZone: string,
+): PlainDate | null {
   if (!result.end) return null;
+  if (result.start.isCertain("timezoneOffset") && result.end.isCertain("timezoneOffset")) {
+    const end = calendarDateInTz(result.end.date(), timeZone);
+    return diffPlainDays(start, end) > 0 ? end : null;
+  }
   const from = componentDay(result.start);
   const to = componentDay(result.end);
   if (!from || !to) return null;

@@ -219,6 +219,27 @@ describe("dates", () => {
     expect(result.endDate).toBeNull();
   });
 
+  it("reads a range that names its own zone in the account's days", () => {
+    // 11pm and 1am UTC are two calendar days in the phrase and one afternoon
+    // in Los Angeles. With the zone stated the instants are exact, so here it
+    // is the phrase's days that would mislead.
+    const options = { contacts: CONTACTS, types: TYPES, locations: [], now: NOW };
+    const afternoon = quickParse("call with Priya Dec 3 11pm UTC to Dec 4 1am UTC", {
+      ...options,
+      timeZone: "America/Los_Angeles",
+    });
+    expect(afternoon.date).toMatchObject({ month: 12, day: 3 });
+    expect(afternoon.endDate).toBeNull();
+
+    // And the mirror image: one UTC day that is two in Auckland.
+    const overnight = quickParse("call with Priya Dec 3 10am UTC to Dec 3 1pm UTC", {
+      ...options,
+      timeZone: "Pacific/Auckland",
+    });
+    expect(overnight.date).toMatchObject({ month: 12, day: 3 });
+    expect(overnight.endDate).toMatchObject({ month: 12, day: 4 });
+  });
+
   it("keeps a range the same length in an account far ahead of the server", () => {
     const result = quickParse("trip with Sarah 3-10 Feb", {
       contacts: CONTACTS,
