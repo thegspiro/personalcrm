@@ -96,16 +96,25 @@ export function daysSinceLastInteraction(
  * has not come yet; subtracting it from now gives a negative number of days,
  * which every label that did its own sum would have printed. `together` says
  * which case it is, so a caller can word the sentence around it.
+ *
+ * `hideEnd` is for a view behind a closed privacy lock. The stored last
+ * contact is worked out over every interaction, private ones included, so the
+ * end day it names may belong to a trip the lock is hiding. With `hideEnd`,
+ * something under way reads as "today" — true, and no more than any private
+ * interaction logged today already shows — and the end day is never returned,
+ * so it cannot reach the page's payload either.
  */
 export function lastContactLabel(
   lastInteractionAt: Date | null | undefined,
   timeZone: string,
   now: Date = new Date(),
+  options: { hideEnd?: boolean } = {},
 ): { days: number; together: boolean; text: string } | null {
   if (!lastInteractionAt) return null;
   const today = calendarDateInTz(now, timeZone);
   const last = calendarDateInTz(lastInteractionAt, timeZone);
   const days = diffPlainDays(last, today);
+  if (days < 0 && options.hideEnd) return { days: 0, together: false, text: "today" };
   if (days < 0) {
     const precision = last.year === today.year ? "MONTH_DAY" : "DAY";
     return {

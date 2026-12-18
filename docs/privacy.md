@@ -223,6 +223,21 @@ medication and environmental allergies. Genuinely sensitive diagnosis context
 belongs in a private `Fact`; all allergy data is still hidden when its contact
 is private.
 
+### The last-contact line and private interactions
+
+`Contact.lastInteractionAt` is worked out over every interaction a person took
+part in, private ones included, and it is stored on the contact — so a visible
+person's "Last spoke 12 days ago" counts a private interaction whether the lock
+is open or not. That predates end dates and is unchanged.
+
+What an end date added is a *day*: "Together until Dec 10" names when a trip
+ends, and the trip may be a private one. While the lock is closed the person's
+page therefore reads "Spoke today" for anything under way, which is what any
+interaction logged today reads as, and the end day is dropped on the server
+(`lastContactLabel`'s `hideEnd`) rather than hidden in the component, so it is
+not in the response either. The dating pipeline and compare view also word an
+ongoing trip, and need no such handling: neither renders while locked.
+
 ### Dating is gated differently from private rows
 
 Romantic contacts stay visible in People while locked; only their dating

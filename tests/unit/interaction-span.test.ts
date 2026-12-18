@@ -158,6 +158,21 @@ describe("lastContactLabel", () => {
     });
   });
 
+  it("withholds the end day behind a closed lock", () => {
+    // The end may be a private trip's. Locked, it reads as any contact today
+    // would, and the day itself is not in what comes back.
+    const end = spanContactInstant({ year: 2026, month: 12, day: 12 }, NY);
+    expect(lastContactLabel(end, NY, now, { hideEnd: true })).toEqual({
+      days: 0,
+      together: false,
+      text: "today",
+    });
+    // Nothing else changes with it.
+    expect(
+      lastContactLabel(new Date("2026-11-27T13:00:00.000Z"), NY, now, { hideEnd: true })?.text,
+    ).toBe("12 days ago");
+  });
+
   it("reads as today on the trip's last day", () => {
     const end = spanContactInstant({ year: 2026, month: 12, day: 9 }, NY);
     expect(lastContactLabel(end, NY, now)).toMatchObject({ together: false, text: "today" });
