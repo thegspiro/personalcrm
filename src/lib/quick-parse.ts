@@ -311,6 +311,11 @@ function extractDate(
  * chrono's instants are exact rather than guessed from the server's zone, and
  * it is the phrase's calendar days that mislead: "Dec 3 11pm UTC to Dec 4 1am
  * UTC" is one afternoon in Los Angeles, not two days.
+ *
+ * It has to name a time as well as a zone. "Nov 1 ICT to Nov 2 ICT" carries a
+ * certain offset and no hour, chrono fills in noon, and two made-up noons are
+ * not instants anybody stated: across Chicago's clock change both land on the
+ * 1st and the end day vanished. Days without times are counted as days.
  */
 function rangeEnd(
   result: chrono.ParsedResult,
@@ -318,7 +323,7 @@ function rangeEnd(
   timeZone: string,
 ): PlainDate | null {
   if (!result.end) return null;
-  if (result.start.isCertain("timezoneOffset") && result.end.isCertain("timezoneOffset")) {
+  if (isExactInstant(result.start) && isExactInstant(result.end)) {
     const end = calendarDateInTz(result.end.date(), timeZone);
     return diffPlainDays(start, end) > 0 ? end : null;
   }
@@ -327,6 +332,10 @@ function rangeEnd(
   if (!from || !to) return null;
   const days = diffPlainDays(from, to);
   return days > 0 ? addPlainDays(start, days) : null;
+}
+
+function isExactInstant(components: chrono.ParsedComponents): boolean {
+  return components.isCertain("timezoneOffset") && components.isCertain("hour");
 }
 
 function componentDay(components: chrono.ParsedComponents): PlainDate | null {

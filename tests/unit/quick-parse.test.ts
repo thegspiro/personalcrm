@@ -240,6 +240,20 @@ describe("dates", () => {
     expect(overnight.endDate).toMatchObject({ month: 12, day: 4 });
   });
 
+  it("counts days, not made-up noons, when a zoned range names no times", () => {
+    // The zone is certain and the hour is not: the date reader fills in noon
+    // at both ends, and across Chicago's clock change on 1 November both of
+    // those land on the 1st — which dropped the end day.
+    const result = quickParse("trip with Sarah Nov 1 2026 ICT to Nov 2 2026 ICT", {
+      contacts: CONTACTS,
+      types: TYPES,
+      locations: [],
+      now: NOW,
+      timeZone: "America/Chicago",
+    });
+    expect(diffPlainDays(result.date!, result.endDate!)).toBe(1);
+  });
+
   it("keeps a range the same length in an account far ahead of the server", () => {
     const result = quickParse("trip with Sarah 3-10 Feb", {
       contacts: CONTACTS,
