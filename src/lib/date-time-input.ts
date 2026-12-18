@@ -5,6 +5,7 @@ import {
   clampPlainDate,
   parsePlainDate,
   plainDateKey,
+  tzOffsetMs,
   zonedMinuteOfDay,
   zonedTimeOfDay,
 } from "@/lib/dates";
@@ -103,6 +104,24 @@ export function localDateTimeInTz(instant: Date, timeZone: string): LocalDateTim
  */
 export function instantInTz(value: LocalDateTime, timeZone: string): Date {
   return zonedTimeOfDay(clampPlainDate(value.date), value.hour * 60 + value.minute, timeZone);
+}
+
+/**
+ * The reference a date parser should read "yesterday" against: this instant,
+ * on the account's clock.
+ *
+ * Given a bare `Date`, chrono takes today from the zone the code runs in — the
+ * browser's. Near midnight in another zone that is a different day from the
+ * account's, and a typed "yesterday" would disagree with the "−1 day" button
+ * beside it. Null `timeZone` is a field with no account to ask, which keeps
+ * the browser's day.
+ */
+export function parsingReference(
+  now: Date,
+  timeZone: string | null,
+): Date | { instant: Date; timezone: number } {
+  if (!timeZone) return now;
+  return { instant: now, timezone: Math.round(tzOffsetMs(now, timeZone) / 60_000) };
 }
 
 /** Move whole days and keep the time of day, across DST and across a year end. */

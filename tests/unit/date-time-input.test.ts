@@ -1,3 +1,4 @@
+import * as chrono from "chrono-node";
 import { describe, expect, it } from "vitest";
 import {
   formatLocalDateTime,
@@ -7,6 +8,7 @@ import {
   localDateTimeInTz,
   localTimeValue,
   parseLocalDateTime,
+  parsingReference,
   shiftLocalDays,
   withLocalDate,
   withLocalTime,
@@ -186,5 +188,25 @@ describe("a wall clock in the account's zone", () => {
     expect(
       instantInTz({ date: { year: 2026, month: 11, day: 1 }, hour: 1, minute: 30 }, NY).toISOString(),
     ).toBe("2026-11-01T05:30:00.000Z");
+  });
+});
+
+describe("the day a typed phrase is read against", () => {
+  it("is the account's today, so \"yesterday\" agrees with stepping back a day", () => {
+    // 02:00 UTC on the 4th: still the 3rd in New York, already the 4th in UTC.
+    const now = new Date("2026-12-04T02:00:00.000Z");
+    const reference = parsingReference(now, "America/New_York");
+    const typed = chrono.parse("yesterday", reference, { forwardDate: false })[0].start;
+    const stepped = shiftLocalDays(localDateTimeInTz(now, "America/New_York")!, -1);
+
+    expect({ year: typed.get("year"), month: typed.get("month"), day: typed.get("day") }).toEqual(
+      stepped.date,
+    );
+    expect(stepped.date.day).toBe(2);
+  });
+
+  it("is the bare instant where there is no account zone to ask", () => {
+    const now = new Date("2026-12-04T02:00:00.000Z");
+    expect(parsingReference(now, null)).toBe(now);
   });
 });

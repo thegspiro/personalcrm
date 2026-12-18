@@ -19,7 +19,7 @@ import { resolveLocation } from "@/server/services/locations";
 import { closePlanAsInteraction } from "@/server/services/plans";
 import { sweepWithheldInteractionNotes } from "@/server/services/associates";
 import { readLoveLanguages } from "@/lib/love-languages";
-import { plainDateFromDb, plainDateKey, plainDateToDb } from "@/lib/dates";
+import { calendarDateInTz, plainDateFromDb, plainDateKey, plainDateToDb } from "@/lib/dates";
 import { resolveEndsOn } from "@/lib/interaction-span";
 import { profileLinksSchema, type ProfileLink } from "@/lib/profile-links";
 import {
@@ -415,7 +415,7 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
 
     await saveCustomFieldValuesOrThrow(tx, ownerId, "DATE_ENTRY", created.id, form);
     // The first date doubles as the profile's firstDateOn when unset.
-    await backfillFirstDate(tx, contactId);
+    await backfillFirstDate(tx, contactId, timezone);
     return created;
     });
   } catch (error) {
@@ -447,7 +447,7 @@ export async function updateDateEntry(form: FormData): Promise<ActionResult> {
   });
   if (!existing) return fail("Not found.");
 
-  const occurredAt = instant(form, "occurredAt", timezone);
+  const occurredAt = instant(form, "occurredAt", timezone, existing.interaction.occurredAt);
   // Checked against the start this save leaves behind, and kept when the form
   // does not carry the field — the same two rules as `updateInteraction`.
   const ends = resolveEndsOn(
@@ -649,8 +649,13 @@ async function ensureProfileTx(tx: Tx, ownerId: string, contactId: string) {
   });
 }
 
-/** Keep firstDateOn in step with the earliest logged date. */
-async function backfillFirstDate(tx: Tx, contactId: string) {
+/**
+ * Keep firstDateOn in step with the earliest logged date.
+ *
+ * The day is the one it happened on in the account's zone. Taking the UTC day
+ * put a first date at 11:30pm in New York on the following day's profile.
+ */
+async function backfillFirstDate(tx: Tx, contactId: string, timeZone: string) {
   const earliest = await tx.dateEntry.findFirst({
     where: { contactId },
     orderBy: { sequence: "asc" },
@@ -658,10 +663,7 @@ async function backfillFirstDate(tx: Tx, contactId: string) {
   });
   if (!earliest) return;
 
-  const occurredAt = earliest.interaction.occurredAt;
-  const asDate = new Date(
-    Date.UTC(occurredAt.getUTCFullYear(), occurredAt.getUTCMonth(), occurredAt.getUTCDate()),
-  );
+  const asDate = plainDateToDb(calendarDateInTz(earliest.interaction.occurredAt, timeZone));
   await tx.romanticProfile.update({ where: { contactId }, data: { firstDateOn: asDate } });
 }
 

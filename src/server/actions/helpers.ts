@@ -1,7 +1,12 @@
 import "server-only";
 import { z } from "zod";
 import { getUserContext } from "@/server/user/context";
-import { instantInTz, parseLocalDateTime } from "@/lib/date-time-input";
+import {
+  formatLocalDateTime,
+  instantInTz,
+  localDateTimeInTz,
+  parseLocalDateTime,
+} from "@/lib/date-time-input";
 import { parsePlainDate, plainDateToDb } from "@/lib/dates";
 import { normalizeToPrecision, type DatePrecision } from "@/lib/date-precision";
 
@@ -103,11 +108,27 @@ export function strList(form: FormData, key: string): string[] {
  *
  * A value that names its own offset (`…Z`, `…+02:00`) is an instant already
  * and is taken as one.
+ *
+ * `existing` is what an edit is replacing. A wall clock says less than an
+ * instant does — it has no seconds, and in the hour the clocks go back it
+ * names two moments — so a form that sends back the clock the stored value
+ * already reads as has not changed the time, and the stored instant is kept
+ * whole. Otherwise retitling something from the second 1:30 of that night
+ * would move it to the first.
  */
-export function instant(form: FormData, key: string, timeZone: string): Date | undefined {
+export function instant(
+  form: FormData,
+  key: string,
+  timeZone: string,
+  existing?: Date | null,
+): Date | undefined {
   const raw = str(form, key);
   if (!raw) return undefined;
   const local = parseLocalDateTime(raw);
+  if (local && existing) {
+    const shown = localDateTimeInTz(existing, timeZone);
+    if (shown && formatLocalDateTime(shown) === formatLocalDateTime(local)) return existing;
+  }
   const parsed = local ? instantInTz(local, timeZone) : new Date(raw);
   return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 }

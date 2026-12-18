@@ -17,6 +17,15 @@
   showed a moved time and saving it untouched moved the record. It now shows
   your account's time wherever you open it.
 
+- **Saving an edit without touching the time leaves the time alone.** The
+  stored moment is kept exactly, including in the hour the clocks go back,
+  where "1:30" names two moments and a fresh reading would pick the first.
+- **Typing "yesterday" in the picker means your account's yesterday**, the same
+  day the "−1 day" button steps to.
+- **A first date late in the evening lands on the right day of the dating
+  profile.** "First date" was taken from the UTC day, so 11:30pm in New York
+  was recorded as the following day.
+
 #### What does not change
 
 - Nothing already stored is rewritten. An interaction saved while the server's

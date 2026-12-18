@@ -51,6 +51,7 @@ import {
   localDateTimeFromDate,
   localDateTimeInTz,
   localTimeValue,
+  parsingReference,
   shiftLocalDays,
   withLocalDate,
   withLocalTime,
@@ -493,7 +494,11 @@ export function DateTimeField({
     const trimmed = raw.trim();
     if (!trimmed) return;
 
-    const parsed = chrono.parse(trimmed, new Date(), { forwardDate: false })[0]?.start;
+    // "Yesterday" is the day before the account's today, the one the "−1 day"
+    // shortcut steps back from — not the browser's, which near midnight in
+    // another zone is a different day.
+    const reference = parsingReference(new Date(), timeZone);
+    const parsed = chrono.parse(trimmed, reference, { forwardDate: false })[0]?.start;
     if (!parsed) return;
 
     const year = parsed.get("year");
