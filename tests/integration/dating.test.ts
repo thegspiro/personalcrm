@@ -21,7 +21,8 @@ vi.mock("@/server/privacy/lock", () => ({
   requireUnlocked: async () => actionState.locked ? { ok: false, error: "Unlock to continue." } : { ok: true },
 }));
 
-const { createDateEntry, markAsRomantic, updateDateEntry, upsertRomanticProfile } = await import(
+const { createDateEntry, deleteDateEntry, markAsRomantic, updateDateEntry, upsertRomanticProfile } =
+  await import(
   "@/server/actions/dating"
 );
 const { listDateEntries } = await import("@/server/queries/dating");
@@ -247,6 +248,38 @@ describe.skipIf(!hasTestDatabase)("dating", () => {
 
     const after = await prisma.contact.findUniqueOrThrow({ where: { id: friend.id } });
     expect(before.lastInteractionAt!.getTime() - after.lastInteractionAt!.getTime()).toBe(2 * 86_400_000);
+  });
+
+  it("deleting a date recomputes everyone on the interaction, not only the date", async () => {
+    // Someone added to a date's interaction from the timeline has it as their
+    // last contact. Deleting the date from the dating log has to take that
+    // away from them too, falling back to what came before it.
+    const contact = await makeRomantic();
+    const friend = await prisma.contact.create({ data: { ownerId, firstName: "Third", cadenceDays: 30 } });
+    const earlier = new Date("2026-05-01T18:00:00.000Z");
+    await prisma.interaction.create({
+      data: { ownerId, occurredAt: earlier, participants: { create: [{ contactId: friend.id }] } },
+    });
+    const created = await createDateEntry(actionForm({
+      contactId: contact.id,
+      occurredAt: "2026-06-05T22:00:00.000Z",
+    }));
+    if (!created.ok) throw new Error(created.error);
+    const entry = await prisma.dateEntry.findUniqueOrThrow({ where: { id: created.data!.id } });
+    await prisma.interactionParticipant.create({
+      data: { ownerId, interactionId: entry.interactionId, contactId: friend.id },
+    });
+    await prisma.$transaction((tx) => recomputeContactActivity(tx, [friend.id]));
+    const before = await prisma.contact.findUniqueOrThrow({ where: { id: friend.id } });
+    expect(before.lastInteractionAt?.toISOString()).toBe("2026-06-05T22:00:00.000Z");
+
+    expect((await deleteDateEntry(entry.id)).ok).toBe(true);
+
+    const after = await prisma.contact.findUniqueOrThrow({ where: { id: friend.id } });
+    expect(after.lastInteractionAt?.getTime()).toBe(earlier.getTime());
+    expect(after.nextTouchAt?.getTime()).toBe(earlier.getTime() + 30 * 86_400_000);
+    const dated = await prisma.contact.findUniqueOrThrow({ where: { id: contact.id } });
+    expect(dated.lastInteractionAt).toBeNull();
   });
 
   it("saves a custom field on a date edit, not only on create", async () => {

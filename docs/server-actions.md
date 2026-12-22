@@ -528,7 +528,9 @@ second write path, so both halves of a pair are still written together.
 Every one re-checks the lock. `createDateEntry` writes an `Interaction` **and**
 a `DateEntry`, recomputes activity from full history, and renumbers `sequence`
 so a date remembered late slots in where it happened. `deleteDateEntry` goes
-through the `Interaction` so the pair cannot be left half-removed.
+through the `Interaction` so the pair cannot be left half-removed, and
+recomputes activity for everyone on that interaction — read before the delete,
+since the participant rows cascade with it — as `updateDateEntry` does.
 Create and update validate and persist the nullable `wouldDoAgain` and
 `nextTimeNotes` retrospective fields. Saved-plan preparation notes are shown as
 context and are never silently copied into that private retrospective.

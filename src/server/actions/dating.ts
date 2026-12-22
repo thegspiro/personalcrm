@@ -539,6 +539,7 @@ export async function deleteDateEntry(id: string): Promise<ActionResult> {
   });
   if (!existing) return fail("Not found.");
 
+  let affected: string[] = [existing.contactId];
   await prisma.$transaction(async (tx) => {
     // Delete through the interaction; the DateEntry cascades from it, so the
     // pair can never be left half-removed. Custom field values do not cascade
@@ -550,12 +551,19 @@ export async function deleteDateEntry(id: string): Promise<ActionResult> {
     // The same sweep `deleteInteraction` makes, for the same reason: a note
     // heard on a date the lock would hide must not outlive what hid it.
     await sweepWithheldInteractionNotes(tx, ownerId, [existing.interactionId]);
+    // Read before the delete: the participant rows cascade with the
+    // interaction, and afterwards there is nobody left to ask. The timeline's
+    // edit sheet can add people to a date's interaction, and one of them left
+    // out here kept a last contact from an evening that no longer exists —
+    // and so a reminder counted from it — until some unrelated save.
+    const participants = await participantsOf(tx, [existing.interactionId]);
+    affected = [...new Set([existing.contactId, ...participants])];
     await tx.interaction.delete({ where: { id: existing.interactionId } });
-    await recomputeContactActivity(tx, [existing.contactId]);
+    await recomputeContactActivity(tx, affected);
     await resequenceDateEntries(tx, existing.contactId);
   });
 
-  touch(existing.contactId);
+  for (const contactId of affected) touch(contactId);
   return ok();
 }
 
