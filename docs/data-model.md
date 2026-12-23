@@ -389,7 +389,7 @@ The centre of the model.
 | `isPrivate` | `bool` | Hidden everywhere until the privacy lock is opened |
 | `cadenceDays` | `int?` | Keep-in-touch cadence. Null = not tracked |
 | `snoozedUntil` | `datetime?` | |
-| `lastInteractionAt` | `datetime?` | **Denormalised.** Written only by `contact-activity.ts`, always from full history: the latest `occurredAt` among interactions that have started, or the end of the latest `endsOn` day in the owner's timezone when that is later. In the future while an end-dated interaction is under way |
+| `lastInteractionAt` | `datetime?` | **Denormalised.** Written only by `contact-activity.ts`, always from full history: the latest `occurredAt` among interactions that have started, or the latest `endsOn` day in the owner's timezone (local noon of it) when that is later. In the future while an end-dated interaction is under way |
 | `nextTouchAt` | `datetime?` | Derived from the two above |
 
 Indexes: `(ownerId, isArchived, lastName)`, `(ownerId, isArchived, firstName)`,
@@ -531,8 +531,9 @@ Indexes: `(ownerId, occurredAt)`, `typeId`.
 
 **An end date moves the keep-in-touch clock.** `occurredAt` stays the start: it
 is what sorts the interaction, numbers a date and decides whether it has
-happened yet. Once it *has* started, `recomputeContactActivity` counts the end
-of the `endsOn` day as the last contact, so the cadence runs from when you
+happened yet. Once it *has* started, `recomputeContactActivity` counts the
+`endsOn` day as the last contact — local noon of it, so that adding a cadence
+in 24-hour blocks cannot cross midnight on a day the clocks change — so the cadence runs from when you
 parted rather than from when you set off — including while the trip is still
 under way, when that instant is in the future. An interaction that has not
 started is excluded exactly as before, whatever its end. Nothing is written on

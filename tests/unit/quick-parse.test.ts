@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { diffPlainDays } from "@/lib/dates";
 import {
   needsDisambiguation,
   quickParse,
@@ -200,6 +201,68 @@ describe("dates", () => {
     const result = parse("call with Priya 10-11am yesterday");
     expect(result.date).toEqual({ year: 2026, month: 3, day: 10 });
     expect(result.endDate).toBeNull();
+  });
+
+  it("does not make a range of hours overnight in an account behind the server", () => {
+    // The date reader works in the server's zone. Where that is UTC, 7am and
+    // 8am are 11pm and midnight in Los Angeles — two calendar days — and
+    // comparing the converted instants proposed an end date for a one-hour
+    // call. The span is counted from the days the phrase named instead, so
+    // this holds whatever zone the suite runs in.
+    const result = quickParse("call with Priya 7-8am yesterday", {
+      contacts: CONTACTS,
+      types: TYPES,
+      locations: [],
+      now: NOW,
+      timeZone: "America/Los_Angeles",
+    });
+    expect(result.endDate).toBeNull();
+  });
+
+  it("reads a range that names its own zone in the account's days", () => {
+    // 11pm and 1am UTC are two calendar days in the phrase and one afternoon
+    // in Los Angeles. With the zone stated the instants are exact, so here it
+    // is the phrase's days that would mislead.
+    const options = { contacts: CONTACTS, types: TYPES, locations: [], now: NOW };
+    const afternoon = quickParse("call with Priya Dec 3 11pm UTC to Dec 4 1am UTC", {
+      ...options,
+      timeZone: "America/Los_Angeles",
+    });
+    expect(afternoon.date).toMatchObject({ month: 12, day: 3 });
+    expect(afternoon.endDate).toBeNull();
+
+    // And the mirror image: one UTC day that is two in Auckland.
+    const overnight = quickParse("call with Priya Dec 3 10am UTC to Dec 3 1pm UTC", {
+      ...options,
+      timeZone: "Pacific/Auckland",
+    });
+    expect(overnight.date).toMatchObject({ month: 12, day: 3 });
+    expect(overnight.endDate).toMatchObject({ month: 12, day: 4 });
+  });
+
+  it("counts days, not made-up noons, when a zoned range names no times", () => {
+    // The zone is certain and the hour is not: the date reader fills in noon
+    // at both ends, and across Chicago's clock change on 1 November both of
+    // those land on the 1st — which dropped the end day.
+    const result = quickParse("trip with Sarah Nov 1 2026 ICT to Nov 2 2026 ICT", {
+      contacts: CONTACTS,
+      types: TYPES,
+      locations: [],
+      now: NOW,
+      timeZone: "America/Chicago",
+    });
+    expect(diffPlainDays(result.date!, result.endDate!)).toBe(1);
+  });
+
+  it("keeps a range the same length in an account far ahead of the server", () => {
+    const result = quickParse("trip with Sarah 3-10 Feb", {
+      contacts: CONTACTS,
+      types: TYPES,
+      locations: [],
+      now: NOW,
+      timeZone: "Pacific/Auckland",
+    });
+    expect(diffPlainDays(result.date!, result.endDate!)).toBe(7);
   });
 
   it("reads a bare weekday as the one just gone", () => {

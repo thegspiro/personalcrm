@@ -7,6 +7,7 @@ import { listTermsByKind } from "@/server/taxonomy/queries";
 import { listDateEntries } from "@/server/queries/dating";
 import { listPlans } from "@/server/queries/plans";
 import { canSeeDating } from "@/server/privacy/filter";
+import { getPrivacyState } from "@/server/privacy/lock";
 import { getContactFamily, listHouseholdOptions } from "@/server/queries/family";
 import { fieldsFor, fieldValuesForMany } from "@/server/queries/custom-fields";
 import { offlineCacheable } from "@/server/privacy/offline";
@@ -210,7 +211,12 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   const familyTermIds = new Set(familyTypes.map((term) => term.id));
 
   const today = calendarDateInTz(new Date(), timezone);
-  const lastContact = lastContactLabel(contact.lastInteractionAt, timezone);
+  // While the lock is closed the end day of something under way is withheld:
+  // it may be the end of a private trip, and this label is its only way out.
+  const privacy = await getPrivacyState();
+  const lastContact = lastContactLabel(contact.lastInteractionAt, timezone, new Date(), {
+    hideEnd: privacy.enabled && !privacy.unlocked,
+  });
   const birthday = projectContactBirthday(contact);
 
   // Mapped once and shared: the summary above the timeline and the full section

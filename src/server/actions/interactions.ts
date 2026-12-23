@@ -221,7 +221,7 @@ export async function createInteraction(
 
   const parsed = schema.safeParse({
     contactIds,
-    occurredAt: instant(form, "occurredAt") ?? new Date(),
+    occurredAt: instant(form, "occurredAt", timezone) ?? new Date(),
     title: str(form, "title"),
     notes: str(form, "notes"),
   });
@@ -320,6 +320,7 @@ export async function updateInteraction(form: FormData): Promise<ActionResult> {
     where: { id, ownerId, ...interactionPrivacyWhere(scope) },
     select: {
       id: true,
+      occurredAt: true,
       endsOn: true,
       participants: { select: { contactId: true } },
       dateEntry: { select: { id: true } },
@@ -338,7 +339,7 @@ export async function updateInteraction(form: FormData): Promise<ActionResult> {
   // the way out.
   const parsed = schema.safeParse({
     contactIds: nextContactIds,
-    occurredAt: instant(form, "occurredAt"),
+    occurredAt: instant(form, "occurredAt", timezone, existing.occurredAt),
     title: str(form, "title"),
     notes: str(form, "notes"),
   });

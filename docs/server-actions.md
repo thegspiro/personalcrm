@@ -125,6 +125,14 @@ backdating and deletion cannot corrupt a cadence. `updateInteraction` recomputes
 for the people it *removed* as well as the ones it kept — a contact dropped from
 an interaction must not keep a last-contact date from a meeting they were not at.
 
+`occurredAt` arrives as the picker sends it — a wall clock with no zone,
+`2026-12-03T19:30` — and `instant` (`actions/helpers.ts`) reads it in the
+account's timezone, never the server's; the same holds for the date log and for
+logging a plan as done. A value carrying its own offset is taken as that
+instant. `DateTimeField` shows its value in the same zone, from
+`AccountTimezoneProvider` in the app shell, so an edit form saved untouched
+leaves the time where it was.
+
 Both writes read an optional `endsOn` (`YYYY-MM-DD`) through `resolveEndsOn`
 (`src/lib/interaction-span.ts`), as do `createDateEntry`, `updateDateEntry` and
 `confirmQuickAdd`. Blank is no end, and so is an end on the start day; an
@@ -520,7 +528,9 @@ second write path, so both halves of a pair are still written together.
 Every one re-checks the lock. `createDateEntry` writes an `Interaction` **and**
 a `DateEntry`, recomputes activity from full history, and renumbers `sequence`
 so a date remembered late slots in where it happened. `deleteDateEntry` goes
-through the `Interaction` so the pair cannot be left half-removed.
+through the `Interaction` so the pair cannot be left half-removed, and
+recomputes activity for everyone on that interaction — read before the delete,
+since the participant rows cascade with it — as `updateDateEntry` does.
 Create and update validate and persist the nullable `wouldDoAgain` and
 `nextTimeNotes` retrospective fields. Saved-plan preparation notes are shown as
 context and are never silently copied into that private retrospective.

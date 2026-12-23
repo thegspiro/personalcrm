@@ -26,7 +26,9 @@ changes.*
 
 - **"Last spoke" wording while a trip is under way.** A person's page reads
   "Together until Dec 10", and the dating pipeline "together until Dec 10",
-  instead of counting days from a date that has not come yet.
+  instead of counting days from a date that has not come yet. While the
+  privacy lock is closed the page reads "Spoke today" instead: the end day may
+  belong to a private trip, so it is left out of the response altogether.
 - **The hourly scheduler refreshes last-contact dates before it delivers.**
   This is what notices that a trip logged in advance has now started. It only
   looks at interactions that have an end date.

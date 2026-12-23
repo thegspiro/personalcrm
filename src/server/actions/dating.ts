@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/server/db/client";
 import { transact } from "@/server/db/transaction";
 import {
+  participantsOf,
   recomputeContactActivity,
   resequenceDateEntries,
 } from "@/server/services/contact-activity";
@@ -18,7 +19,7 @@ import { resolveLocation } from "@/server/services/locations";
 import { closePlanAsInteraction } from "@/server/services/plans";
 import { sweepWithheldInteractionNotes } from "@/server/services/associates";
 import { readLoveLanguages } from "@/lib/love-languages";
-import { plainDateFromDb, plainDateKey, plainDateToDb } from "@/lib/dates";
+import { calendarDateInTz, plainDateFromDb, plainDateKey, plainDateToDb } from "@/lib/dates";
 import { resolveEndsOn } from "@/lib/interaction-span";
 import { profileLinksSchema, type ProfileLink } from "@/lib/profile-links";
 import {
@@ -332,7 +333,7 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
   if (!contactId) return fail("Missing contact.");
   if (!(await assertOwned(ownerId, contactId))) return fail("Contact not found.");
 
-  const occurredAt = instant(form, "occurredAt") ?? new Date();
+  const occurredAt = instant(form, "occurredAt", timezone) ?? new Date();
   const ends = resolveEndsOn(str(form, "endsOn"), occurredAt, timezone);
   if (!ends.ok) return fail(ends.error);
   const dateType = await findTermBySlug(ownerId, "INTERACTION_TYPE", "date");
@@ -414,7 +415,7 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
 
     await saveCustomFieldValuesOrThrow(tx, ownerId, "DATE_ENTRY", created.id, form);
     // The first date doubles as the profile's firstDateOn when unset.
-    await backfillFirstDate(tx, contactId);
+    await backfillFirstDate(tx, contactId, timezone);
     return created;
     });
   } catch (error) {
@@ -446,7 +447,7 @@ export async function updateDateEntry(form: FormData): Promise<ActionResult> {
   });
   if (!existing) return fail("Not found.");
 
-  const occurredAt = instant(form, "occurredAt");
+  const occurredAt = instant(form, "occurredAt", timezone, existing.interaction.occurredAt);
   // Checked against the start this save leaves behind, and kept when the form
   // does not carry the field — the same two rules as `updateInteraction`.
   const ends = resolveEndsOn(
@@ -504,9 +505,13 @@ export async function updateDateEntry(form: FormData): Promise<ActionResult> {
       },
     });
 
-    // Moving a date in time can change both which date it was and whether it
-    // is still the most recent contact.
-    await recomputeContactActivity(tx, [existing.contactId]);
+    // Moving a date in time, or changing when it ends, can change both which
+    // date it was and whether it is still the most recent contact — for
+    // everyone on the interaction, not only the person it is a date with. The
+    // timeline's edit sheet can add people to the same interaction, and they
+    // would otherwise keep a last contact counted from the old end.
+    const participants = await participantsOf(tx, [existing.interactionId]);
+    await recomputeContactActivity(tx, [...new Set([existing.contactId, ...participants])]);
     await resequenceDateEntries(tx, existing.contactId);
 
     // The edit form renders these too, so without this every correction to a
@@ -534,6 +539,7 @@ export async function deleteDateEntry(id: string): Promise<ActionResult> {
   });
   if (!existing) return fail("Not found.");
 
+  let affected: string[] = [existing.contactId];
   await prisma.$transaction(async (tx) => {
     // Delete through the interaction; the DateEntry cascades from it, so the
     // pair can never be left half-removed. Custom field values do not cascade
@@ -545,12 +551,19 @@ export async function deleteDateEntry(id: string): Promise<ActionResult> {
     // The same sweep `deleteInteraction` makes, for the same reason: a note
     // heard on a date the lock would hide must not outlive what hid it.
     await sweepWithheldInteractionNotes(tx, ownerId, [existing.interactionId]);
+    // Read before the delete: the participant rows cascade with the
+    // interaction, and afterwards there is nobody left to ask. The timeline's
+    // edit sheet can add people to a date's interaction, and one of them left
+    // out here kept a last contact from an evening that no longer exists —
+    // and so a reminder counted from it — until some unrelated save.
+    const participants = await participantsOf(tx, [existing.interactionId]);
+    affected = [...new Set([existing.contactId, ...participants])];
     await tx.interaction.delete({ where: { id: existing.interactionId } });
-    await recomputeContactActivity(tx, [existing.contactId]);
+    await recomputeContactActivity(tx, affected);
     await resequenceDateEntries(tx, existing.contactId);
   });
 
-  touch(existing.contactId);
+  for (const contactId of affected) touch(contactId);
   return ok();
 }
 
@@ -644,8 +657,13 @@ async function ensureProfileTx(tx: Tx, ownerId: string, contactId: string) {
   });
 }
 
-/** Keep firstDateOn in step with the earliest logged date. */
-async function backfillFirstDate(tx: Tx, contactId: string) {
+/**
+ * Keep firstDateOn in step with the earliest logged date.
+ *
+ * The day is the one it happened on in the account's zone. Taking the UTC day
+ * put a first date at 11:30pm in New York on the following day's profile.
+ */
+async function backfillFirstDate(tx: Tx, contactId: string, timeZone: string) {
   const earliest = await tx.dateEntry.findFirst({
     where: { contactId },
     orderBy: { sequence: "asc" },
@@ -653,10 +671,7 @@ async function backfillFirstDate(tx: Tx, contactId: string) {
   });
   if (!earliest) return;
 
-  const occurredAt = earliest.interaction.occurredAt;
-  const asDate = new Date(
-    Date.UTC(occurredAt.getUTCFullYear(), occurredAt.getUTCMonth(), occurredAt.getUTCDate()),
-  );
+  const asDate = plainDateToDb(calendarDateInTz(earliest.interaction.occurredAt, timeZone));
   await tx.romanticProfile.update({ where: { contactId }, data: { firstDateOn: asDate } });
 }
 
