@@ -1010,9 +1010,13 @@ calendar page draws, which is exactly why the two cannot drift apart.
 Two things about the dating layer, stated precisely because "dating is
 excluded" is easy to over-read:
 
-- **A date log entry (`DateEntry`) or romantic profile never reaches the feed**,
-  but not because of the lock — those are not calendar sources at all, on the
-  page or here.
+- **A date log entry (`DateEntry`) or romantic profile never reaches the feed.**
+  A profile is not a calendar source at all. A date log entry is an interaction
+  underneath, and an interaction with an end day *is* a feed source, so this one
+  is a rule rather than a side effect: `buildCalendarFeed` asks
+  `getCalendarEntries` for subscribable interactions only, which adds
+  `dateEntry: { is: null }` to the query. A weekend away logged as a date is
+  never fetched for the feed, whoever it was with.
 - **A plan or follow-up attached to a *romantic* contact does reach it**, named
   and with that person's name on it, exactly as it appears on the calendar page.
   Plans are deliberately not behind the lock, and a romantic contact is not a
@@ -1053,10 +1057,14 @@ non-private calendar, so it is treated like a password:
   regenerating if you suspect it has spread. This app's own logs do not record
   request paths.
 
-Interactions are left out: a subscription is for what is coming, and they are
-the one kind that would grow without bound. The window is a rolling thirteen
-months forward and one month back, re-fetched on the client's own schedule,
-rather than an endless recurrence rule.
+An interaction is carried only when it has an end day after the day it started
+— a trip, a visit — as one all-day event across its days, and only under the
+same closed lock as everything else: one marked private, or with a private
+contact among its participants or mentions, is excluded by
+`interactionPrivacyWhere`. A single conversation is left out: it has already
+happened, and it is the one kind that would fill the window with history. The
+window is a rolling thirteen months forward and one month back, re-fetched on
+the client's own schedule, rather than an endless recurrence rule.
 
 ## Content-Security-Policy
 

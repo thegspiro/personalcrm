@@ -30,9 +30,11 @@ export interface FeedEntry {
 /**
  * What a subscription carries.
  *
- * Interactions are left out: they are things that already happened, and a
- * calendar you subscribe to is for what is coming. They are also the one kind
- * whose entries would grow without bound as history accumulates.
+ * An interaction is carried only when it ran past its first day — a trip, a
+ * visit — which is decided per entry by `isInteractionSpan` below rather than
+ * by kind. A single conversation is left out: it has already happened, a
+ * calendar you subscribe to is for what is coming and what is under way, and
+ * it is the one kind that would otherwise fill the window with history.
  */
 const FEED_KINDS: ReadonlySet<FeedKind> = new Set<FeedKind>([
   "plan",
@@ -76,27 +78,56 @@ export function entryRowKey(id: string): string {
 }
 
 /**
- * Fold a happening's per-day entries back into the span it came from.
+ * Whether an interaction entry is one day of something that ran for several.
+ *
+ * `getCalendarEntries` gives an interaction the `@<day>` suffix only when it
+ * expands it across the days it covers, so the suffix is the mark of a span.
+ * One with an end on the day it started arrives unsuffixed, as a moment, and
+ * is left out with the rest of them.
+ */
+function isInteractionSpan(entry: FeedEntry): boolean {
+  return entry.kind === "interaction" && entry.id !== entryRowKey(entry.id);
+}
+
+/** The kinds that arrive as a chip per day and leave as one event. */
+function isFolded(entry: FeedEntry): boolean {
+  return entry.kind === "happening" || entry.kind === "interaction";
+}
+
+/**
+ * Fold per-day entries back into the span they came from: a happening, or an
+ * interaction that ran past its first day.
  *
  * Keyed on the row rather than the title: two people can be away under the
  * same words, and merging those would put one person's trip on the other's
  * dates. The days are already clamped to the window by the query, so the span
  * this recovers is the visible part of the trip, not necessarily the whole of
  * it — which is the right answer for a bounded feed.
+ *
+ * An interaction's span is made all-day here. Its first day arrives carrying
+ * the minute it started and the days after carry a qualifier, both of which
+ * suit a grid and neither of which suits one event: an end is a day, not a
+ * time, so a start time with no end time would draw a trip as an instant, and
+ * the qualifier would come and go depending on whether the window happened to
+ * clip the first day.
  */
 function foldSpans(entries: readonly FeedEntry[]): FeedEntry[] {
   const spans = new Map<string, { entry: FeedEntry; last: PlainDate }>();
   const out: FeedEntry[] = [];
 
   for (const entry of entries) {
-    if (entry.kind !== "happening") {
+    if (!isFolded(entry)) {
       out.push(entry);
       continue;
     }
     const key = entryRowKey(entry.id);
     const seen = spans.get(key);
     if (!seen) {
-      const span = { entry: { ...entry, id: key }, last: entry.day };
+      const folded: FeedEntry =
+        entry.kind === "interaction"
+          ? { ...entry, id: key, minute: null, durationMinutes: null, note: null }
+          : { ...entry, id: key };
+      const span = { entry: folded, last: entry.day };
       spans.set(key, span);
       out.push(span.entry);
       continue;
@@ -109,7 +140,7 @@ function foldSpans(entries: readonly FeedEntry[]): FeedEntry[] {
   }
 
   return out.map((entry) => {
-    if (entry.kind !== "happening") return entry;
+    if (!isFolded(entry)) return entry;
     const span = spans.get(entry.id);
     return span && plainDateKey(span.last) !== plainDateKey(entry.day)
       ? { ...entry, lastDay: span.last }
@@ -117,7 +148,7 @@ function foldSpans(entries: readonly FeedEntry[]): FeedEntry[] {
   }) as FeedEntry[];
 }
 
-/** Internal: a folded happening carries the last day it covers. */
+/** Internal: a folded span carries the last day it covers. */
 type Folded = FeedEntry & { lastDay?: PlainDate };
 
 /**
@@ -132,7 +163,9 @@ export function toFeedEvents(
   entries: readonly FeedEntry[],
   timezone: string,
 ): IcsEvent[] {
-  const wanted = entries.filter((entry) => FEED_KINDS.has(entry.kind));
+  const wanted = entries.filter(
+    (entry) => FEED_KINDS.has(entry.kind) || isInteractionSpan(entry),
+  );
 
   return foldSpans(wanted).map((raw): IcsEvent => {
     const entry = raw as Folded;
