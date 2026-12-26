@@ -174,6 +174,31 @@ describe.skipIf(!hasTestDatabase)("calendar subscription feed", () => {
       expect(document).toContain("Weekend in the hills");
     });
 
+    it("does not start carrying a date once the person it was with is deleted", async () => {
+      // Deleting a contact cascades the date log entry and the participant
+      // row; the interaction survives with nobody on it and nothing left to
+      // say it was a date. It must not become a feed event at that moment.
+      const person = await contact({ isRomantic: true });
+      const interaction = await prisma.interaction.create({
+        data: {
+          ownerId,
+          title: "Weekend at the coast",
+          occurredAt: new Date("2026-09-18T23:00:00Z"),
+          endsOn: new Date(Date.UTC(2026, 8, 20)),
+        },
+      });
+      await prisma.interactionParticipant.create({
+        data: { interactionId: interaction.id, ownerId, contactId: person.id },
+      });
+      await prisma.dateEntry.create({
+        data: { ownerId, contactId: person.id, interactionId: interaction.id },
+      });
+      await prisma.contact.delete({ where: { id: person.id } });
+      expect(await prisma.interaction.count({ where: { id: interaction.id } })).toBe(1);
+
+      expect(await feedFor()).not.toContain("Weekend at the coast");
+    });
+
     it("does carry a plan naming a romantic contact, as the page does", async () => {
       // Documented rather than incidental: plans are deliberately not behind
       // the lock, and a romantic contact is not a private one. Marking the
