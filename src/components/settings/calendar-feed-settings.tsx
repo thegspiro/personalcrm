@@ -97,8 +97,9 @@ export function CalendarFeedSettings({
         <h3 className="text-sm font-semibold">Calendar subscription</h3>
         <p className="mt-1 text-xs text-muted-foreground">
           A private web address your calendar app can subscribe to, so birthdays, important
-          dates, plans, follow-ups and what people have on appear alongside everything else
-          in your day. It updates on your calendar app&apos;s own schedule.
+          dates, plans, follow-ups, trips and visits you logged with an end date, and what
+          people have on appear alongside everything else in your day. It updates on your
+          calendar app&apos;s own schedule.
         </p>
       </div>
 
