@@ -5,64 +5,48 @@ import { usePathname } from "next/navigation";
 import { HeartHandshake } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Icon } from "./icon";
-import { PRIMARY_NAV, SECONDARY_NAV, isActive, visibleNav } from "./nav-items";
+import { PRIMARY_NAV, isActive, visibleNav } from "./nav-items";
 
+/**
+ * The desktop menu: a narrow rail with the same five places as the phone's
+ * bottom bar, so the width goes to the list and the person instead.
+ */
 export function Sidebar({ hideDating = false }: { hideDating?: boolean }) {
   const pathname = usePathname();
-  const primary = visibleNav(PRIMARY_NAV, hideDating).filter((item) => item.href !== "/more");
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r border-border bg-sidebar lg:flex">
-      <div className="flex h-16 items-center gap-2.5 px-5">
+    <aside className="fixed inset-y-0 left-0 z-40 hidden w-20 flex-col border-r border-border bg-sidebar lg:flex">
+      <div className="flex h-16 items-center justify-center">
         <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
           <HeartHandshake className="size-4" />
+          <span className="sr-only">Personal CRM</span>
         </div>
-        <span className="text-sm font-semibold tracking-tight">Personal CRM</span>
       </div>
 
-      <nav aria-label="Primary" className="flex-1 space-y-6 overflow-y-auto px-3 py-2">
-        <ul className="space-y-0.5">
-          {primary.map((item) => (
-            <SidebarLink key={item.href} item={item} active={isActive(pathname, item)} />
-          ))}
+      <nav aria-label="Primary" className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+        <ul className="grid gap-1">
+          {visibleNav(PRIMARY_NAV, hideDating).map((item) => {
+            const active = isActive(pathname, item);
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "flex min-h-14 flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-medium transition-colors",
+                    active
+                      ? "bg-accent-3 text-accent-11"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  <Icon name={item.icon} className="size-[18px] shrink-0" />
+                  {item.label}
+                </Link>
+              </li>
+            );
+          })}
         </ul>
-        <div>
-          <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            More
-          </p>
-          <ul className="space-y-0.5">
-            {SECONDARY_NAV.map((item) => (
-              <SidebarLink key={item.href} item={item} active={isActive(pathname, item)} />
-            ))}
-          </ul>
-        </div>
       </nav>
     </aside>
-  );
-}
-
-function SidebarLink({
-  item,
-  active,
-}: {
-  item: { href: string; label: string; icon: string };
-  active: boolean;
-}) {
-  return (
-    <li>
-      <Link
-        href={item.href}
-        aria-current={active ? "page" : undefined}
-        className={cn(
-          "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-          active
-            ? "bg-accent-3 text-accent-11"
-            : "text-muted-foreground hover:bg-muted hover:text-foreground",
-        )}
-      >
-        <Icon name={item.icon} className="size-4 shrink-0" />
-        {item.label}
-      </Link>
-    </li>
   );
 }

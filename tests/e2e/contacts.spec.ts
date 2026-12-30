@@ -118,9 +118,14 @@ test("they remain on the overdue list", async ({ page }) => {
   await page.goto("/people?sort=overdue");
   await expect(page.getByRole("link", { name: new RegExp(`${name} Case`) })).toBeVisible();
 
-  // And the widget itself renders with entries rather than the empty state.
+  // And Today still has its way in to the people list: the widget on a phone,
+  // the list beside the page on a wide screen. Nobody need be due by now (see
+  // above), so who it lists is covered in side-by-side.spec.ts.
   await page.goto("/");
-  const widget = page.getByTestId("widget-overdue");
+  const widget =
+    (page.viewportSize()?.width ?? 0) >= 1280
+      ? page.getByRole("navigation", { name: "Switch person" })
+      : page.getByTestId("widget-overdue");
   await expect(widget).toBeVisible();
   await expect(widget.getByRole("link")).not.toHaveCount(0);
 });

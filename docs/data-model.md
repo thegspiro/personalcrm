@@ -386,8 +386,9 @@ The centre of the model.
 | `isFavorite` | `bool` | |
 | `isArchived` | `bool` | Out of the lists, still in the data |
 | `isRomantic` | `bool` | Drives the dating pipeline. Keyed on this rather than on the profile's existence, so an ex does not drift back in |
+| `isPartner` | `bool` | Your partner. Keeps `nextTouchAt` null whatever `cadenceDays` says, and adds the partner card. Independent of `isRomantic`, and more than one is allowed |
 | `isPrivate` | `bool` | Hidden everywhere until the privacy lock is opened |
-| `cadenceDays` | `int?` | Keep-in-touch cadence. Null = not tracked |
+| `cadenceDays` | `int?` | Keep-in-touch cadence. Null = not tracked. Kept but not acted on while `isPartner` is set |
 | `snoozedUntil` | `datetime?` | Local midnight of the day a snooze ends. Holds `nextTouchAt` back until then; does not restart the cadence |
 | `lastInteractionAt` | `datetime?` | **Denormalised.** Written only by `contact-activity.ts`, always from full history: the latest `occurredAt` among interactions that have started, or the latest `endsOn` day in the owner's timezone (local noon of it) when that is later. In the future while an end-dated interaction is under way |
 | `nextTouchAt` | `datetime?` | Derived from the three above: the last interaction (or `createdAt`) plus `cadenceDays`, or `snoozedUntil` when that is later |
@@ -536,11 +537,13 @@ happened yet. Once it *has* started, `recomputeContactActivity` counts the
 in 24-hour blocks cannot cross midnight on a day the clocks change — so the cadence runs from when you
 parted rather than from when you set off — including while the trip is still
 under way, when that instant is in the future. An interaction that has not
-started is excluded exactly as before, whatever its end. Nothing is written on
-the morning a trip logged ahead of time begins, so the hourly scheduler calls
-`refreshStartedSpans` before each delivery pass to bring those contacts up to
-date; it is found by staleness, not by a time window, so a missed or repeated
-pass changes nothing.
+started is excluded exactly as before, whatever its end.
+
+**Something logged ahead counts once its time comes.** Nothing is written at
+that moment, so the hourly scheduler brings those contacts up to date before
+each delivery pass: `refreshStartedInteractions` for any start that has passed,
+then `refreshStartedSpans` for end days. Both find contacts by staleness, not by
+a time window, so a missed or repeated pass changes nothing.
 
 `endsOn` is deliberately not derived from `durationMinutes`, and the two are
 independent: a duration nobody entered as an end date is not one.
@@ -1369,7 +1372,11 @@ sent, so an evening with no reminders set is still in it. A "Coming up"
 section then lists every important-date occurrence of the next
 `COMING_UP_DAYS` (14) days that the look-ahead did not already name, leaving
 out dates whose policy is "no reminders"; it is always a preview, so the cap
-trims it before anything owed. Only an important date recorded to the day
+trims it before anything owed. A "Your partner" section, for contacts with
+`isPartner` set, names a happening that finished the day before (unless its
+follow-up is already a task) and, on Thursdays with no `PLANNED` plan together
+in the next seven days, one saved `OPEN` plan. Neither ever sends a reminder of
+its own. Only an important date recorded to the day
 (`DAY` or `MONTH_DAY`) is a source at all — for rows as for the canonical
 birthday — so a date stored as "June 2019" never reminds on its stand-in first
 of the month. A birthday recorded with its year (`DAY`) states the age reached,

@@ -46,6 +46,7 @@ vi.mock("@/server/privacy/lock", () => ({
 
 const {
   createLifeEvent,
+  setGiftStatus,
   updateLifeEvent,
   updateDebt,
   updateDietaryNeed,
@@ -421,6 +422,83 @@ describe.skipIf(!hasTestDatabase)("editing an entry", () => {
     const stored = await prisma.gift.findUniqueOrThrow({ where: { id: gift.id } });
     expect(stored.priceCents).toBe(4250);
     expect(stored.status).toBe("PURCHASED");
+  });
+
+  describe("a gift moved on with one tap", () => {
+    const day = (value: string) => new Date(`${value}T00:00:00Z`);
+
+    it("bought changes the status and nothing else", async () => {
+      const gift = await prisma.gift.create({
+        data: {
+          ownerId, contactId: sarahId, name: "Book", url: "https://example.com/book",
+          priceCents: 1800, description: "The blue edition",
+        },
+      });
+
+      expect((await setGiftStatus(gift.id, "PURCHASED")).ok).toBe(true);
+
+      const stored = await prisma.gift.findUniqueOrThrow({ where: { id: gift.id } });
+      expect(stored).toMatchObject({
+        status: "PURCHASED", url: "https://example.com/book", priceCents: 1800,
+        description: "The blue edition", occurredOn: null,
+      });
+    });
+
+    it("given records today where the account is, not where the server is", async () => {
+      const gift = await prisma.gift.create({ data: { ownerId, contactId: sarahId, name: "Book" } });
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T02:30:00Z") });
+      try {
+        expect((await setGiftStatus(gift.id, "GIVEN")).ok).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+      const stored = await prisma.gift.findUniqueOrThrow({ where: { id: gift.id } });
+      expect(stored.status).toBe("GIVEN");
+      expect(stored.occurredOn).toEqual(day("2026-12-24"));
+    });
+
+    it("keeps a day already recorded, and undo puts back exactly what was there", async () => {
+      const dated = await prisma.gift.create({
+        data: { ownerId, contactId: sarahId, name: "Book", occurredOn: day("2026-06-05") },
+      });
+      await setGiftStatus(dated.id, "GIVEN");
+      expect((await prisma.gift.findUniqueOrThrow({ where: { id: dated.id } })).occurredOn).toEqual(day("2026-06-05"));
+
+      const undated = await prisma.gift.create({
+        data: { ownerId, contactId: sarahId, name: "Mug", status: "RESERVED" },
+      });
+      await setGiftStatus(undated.id, "GIVEN");
+      await setGiftStatus(undated.id, "RESERVED", null);
+      expect(await prisma.gift.findUniqueOrThrow({ where: { id: undated.id } })).toMatchObject({
+        status: "RESERVED", occurredOn: null,
+      });
+    });
+
+    it("refuses a status or a day that does not exist", async () => {
+      const gift = await prisma.gift.create({ data: { ownerId, contactId: sarahId, name: "Book" } });
+      expect((await setGiftStatus(gift.id, "LOST" as never)).ok).toBe(false);
+      expect((await setGiftStatus(gift.id, "GIVEN", "2026-02-30")).ok).toBe(false);
+      expect((await setGiftStatus({ not: "x" } as never, "GIVEN")).ok).toBe(false);
+      expect((await prisma.gift.findUniqueOrThrow({ where: { id: gift.id } })).status).toBe("IDEA");
+    });
+
+    it("cannot reach another account's gift, or a private person's while locked", async () => {
+      const stranger = await prisma.contact.create({ data: { ownerId: strangerId, firstName: "Theirs" } });
+      const theirs = await prisma.gift.create({
+        data: { ownerId: strangerId, contactId: stranger.id, name: "Not yours" },
+      });
+      expect((await setGiftStatus(theirs.id, "GIVEN")).ok).toBe(false);
+
+      const hidden = await prisma.contact.create({ data: { ownerId, firstName: "Hidden", isPrivate: true } });
+      const gift = await prisma.gift.create({ data: { ownerId, contactId: hidden.id, name: "Secret" } });
+      state.enabled = true;
+      state.unlocked = false;
+      expect((await setGiftStatus(gift.id, "GIVEN")).ok).toBe(false);
+      state.enabled = false;
+      state.unlocked = true;
+      expect((await setGiftStatus(gift.id, "GIVEN")).ok).toBe(true);
+      expect((await prisma.gift.findUniqueOrThrow({ where: { id: theirs.id } })).status).toBe("IDEA");
+    });
   });
 
   // --- debts ---------------------------------------------------------------

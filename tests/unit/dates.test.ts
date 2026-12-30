@@ -8,6 +8,7 @@ import {
   clampPlainDate,
   diffPlainDays,
   endOfDayInTz,
+  instantForDay,
   nextOccurrence,
   parsePlainDate,
   plainDateFromDb,
@@ -457,5 +458,25 @@ describe("the storable date range", () => {
     expect(clampToDbDate(inside)).toEqual(inside);
     expect(clampToDbDate(MIN_DB_DATE)).toEqual(MIN_DB_DATE);
     expect(clampToDbDate(MAX_DB_DATE)).toEqual(MAX_DB_DATE);
+  });
+});
+
+describe("a day stored without a time", () => {
+  const day = { year: 2026, month: 12, day: 30 };
+  const noon = "2026-12-30T17:00:00.000Z";
+
+  it("is noon there, once noon has come", () => {
+    expect(instantForDay(day, NY, new Date("2026-12-30T20:00:00Z")).toISOString()).toBe(noon);
+    expect(instantForDay(day, NY, new Date("2027-02-01T00:00:00Z")).toISOString()).toBe(noon);
+  });
+
+  it("is now on the morning itself, rather than a few hours from now", () => {
+    const morning = new Date("2026-12-30T14:05:00Z");
+    expect(instantForDay(day, NY, morning)).toEqual(morning);
+  });
+
+  it("is still noon for a day that has not come, so the future stays the future", () => {
+    // 11:30 at night on the 29th in New York, already the 30th in UTC.
+    expect(instantForDay(day, NY, new Date("2026-12-30T04:30:00Z")).toISOString()).toBe(noon);
   });
 });

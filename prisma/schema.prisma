@@ -425,10 +425,15 @@ model Contact {
   isFavorite Boolean @default(false)
   isArchived Boolean @default(false)
   isRomantic Boolean @default(false)
+  /// Your partner. Takes them out of keep-in-touch reminders whatever
+  /// `cadenceDays` says, and gives them the partner card. Independent of
+  /// `isRomantic`, so it works with the dating module hidden.
+  isPartner  Boolean @default(false)
   /// Hidden everywhere until the privacy lock is opened.
   isPrivate  Boolean @default(false)
 
   /// Keep-in-touch cadence in days. Null = no cadence tracking for this person.
+  /// Kept, but not acted on, while `isPartner` is set.
   cadenceDays       Int?
   snoozedUntil      DateTime?
   lastInteractionAt DateTime?

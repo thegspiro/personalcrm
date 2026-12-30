@@ -167,16 +167,17 @@ export default async function CardsPage({
             missingAddress={view.missingAddress}
             printed={view.printed}
             sent={view.sent}
+            missingHref={`${base}&filter=missing`}
           />
 
           <div className="grid grid-cols-2 gap-2">
-            <Button asChild>
+            <Button asChild className="h-11 lg:h-10">
               <Link href={`/cards/${year}/labels`}>
                 <Icon name="Printer" />
                 Print labels
               </Link>
             </Button>
-            <Button asChild variant="outline">
+            <Button asChild variant="outline" className="h-11 lg:h-10">
               <Link href={`/cards/messages?year=${year}`}>Standard messages</Link>
             </Button>
           </div>
@@ -192,7 +193,7 @@ export default async function CardsPage({
                     href={chip.href}
                     aria-current={chip.active ? "page" : undefined}
                     className={cn(
-                      "inline-flex min-h-9 items-center whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                      "inline-flex min-h-11 lg:min-h-9 items-center whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
                       chip.active
                         ? "border-transparent bg-accent-3 text-accent-11"
                         : "border-border bg-card hover:bg-muted",

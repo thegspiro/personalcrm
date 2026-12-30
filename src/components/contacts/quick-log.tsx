@@ -31,6 +31,13 @@ const EMPTY: Draft = { notes: "", typeId: "" };
 const drafts = new Map<string, Draft>();
 
 /**
+ * Boxes on screen, told when an undo puts a note back. The undo on Today can be
+ * pressed after opening the person's own page, where a box has already read the
+ * map and found it empty.
+ */
+const restoredListeners = new Set<(contactId: string, draft: Draft) => void>();
+
+/**
  * Log something that just happened, without opening the form.
  *
  * Always dated now, on purpose. Anything that happened earlier, or that needs a
@@ -40,18 +47,35 @@ export function QuickLog({
   contactId,
   firstName,
   types,
-  nextUp,
+  nextUp = null,
+  replacedWhenLogged = false,
 }: {
   contactId: string;
   firstName: string;
   types: TermOption[];
   /** The next person who is due, so finishing one leads to the next. */
-  nextUp: { id: string; firstName: string; lastName: string | null; nickname: string | null } | null;
+  nextUp?: { id: string; firstName: string; lastName: string | null; nickname: string | null } | null;
+  /**
+   * On Today, logging somebody replaces them with the next person due, and
+   * this box goes with them. The confirmation and its undo then have to live
+   * somewhere that outlasts it.
+   */
+  replacedWhenLogged?: boolean;
 }) {
   const router = useRouter();
   const [draft, setDraft] = React.useState<Draft>(() => drafts.get(contactId) ?? EMPTY);
   const [logged, setLogged] = React.useState<{ id: string; draft: Draft } | null>(null);
   const [saving, setSaving] = React.useState(false);
+
+  React.useEffect(() => {
+    const onRestored = (id: string, restored: Draft) => {
+      if (id === contactId) setDraft(restored);
+    };
+    restoredListeners.add(onRestored);
+    return () => {
+      restoredListeners.delete(onRestored);
+    };
+  }, [contactId]);
 
   const empty = draft.notes.trim() === "" && draft.typeId === "";
 
@@ -75,7 +99,17 @@ export function QuickLog({
         toast.error(result.error ?? "Could not log that.");
         return;
       }
-      setLogged({ id: result.data.id, draft });
+      const entry = { id: result.data.id, draft };
+      if (replacedWhenLogged) {
+        // No name in it: a toast is drawn outside the pages the privacy lock
+        // clears, so a private person's would stay up after locking.
+        toast.success("Logged.", {
+          duration: 10_000,
+          action: { label: "Undo", onClick: () => void undoFromToast(entry) },
+        });
+      } else {
+        setLogged(entry);
+      }
       update(EMPTY);
       router.refresh();
     } catch {
@@ -83,6 +117,25 @@ export function QuickLog({
       toast.error("Could not reach the server. Your note is still here.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function undoFromToast(entry: { id: string; draft: Draft }) {
+    try {
+      const result = await deleteInteraction(entry.id);
+      if (!result.ok) {
+        toast.error(result.error ?? "Could not undo that.");
+        return;
+      }
+      // Read when this person's box comes back, and handed to one already on
+      // screen. A newer draft wins: anything typed since is in the map.
+      if (!drafts.has(contactId)) {
+        drafts.set(contactId, entry.draft);
+        for (const listener of restoredListeners) listener(contactId, entry.draft);
+      }
+      router.refresh();
+    } catch {
+      toast.error("Could not reach the server. It is still logged.");
     }
   }
 

@@ -97,7 +97,16 @@ and explicitly exclude the current token hash.
 ### Contacts — `actions/contacts.ts`
 
 `createContact`, `updateContact`, `updateContactBirthday`, `patchContact`,
-`snoozeContact`, `deleteContact`, `setContactArchived`.
+`snoozeContact`, `setPartner`, `deleteContact`, `setContactArchived`,
+`searchPeople`.
+
+`searchPeople` reads only. It is the People page's search, offered in the list
+beside a person: same fields, same privacy filter, input cut at 100 characters
+and at most 30 rows back, with the uncapped total beside them.
+
+`setPartner` recomputes the contact's activity in the same transaction. A
+partner's `nextTouchAt` is always null; `cadenceDays` is kept, so unmarking
+them brings their old reminder back.
 
 `deleteContact` sweeps the contact's `CustomFieldValue` rows explicitly —
 `entityId` is not a foreign key, so nothing cascades. In the same transaction it
@@ -195,7 +204,7 @@ with nothing hiding them.
 | What you know about them (`AssociateNote`) | `createAssociateNote`, `updateAssociateNote`, `deleteAssociateNote` |
 | Plans | `createPlan`, `updatePlan`, `schedulePlan`, `completePlan`, `setPlanStatus`, `setPlanChecklistItem`, `deletePlan` |
 | Tasks | `createTask`, `updateTask`, `setTaskDone`, `deleteTask` |
-| Gifts | `createGift`, `updateGift`, `deleteGift` |
+| Gifts | `createGift`, `updateGift`, `setGiftStatus`, `deleteGift` |
 | Debts | `createDebt`, `updateDebt`, `settleDebt`, `deleteDebt` |
 | Dietary needs | `createDietaryNeed`, `updateDietaryNeed`, `deleteDietaryNeed`, `updateAllergyStatus` |
 | Relationships | `createRelationship`, `updateRelationship`, `deleteRelationship` |
@@ -498,6 +507,12 @@ default rather than retaining a previous per-date override. The three deliberate
 exceptions each keep a state change out of a text correction: `updateGift` falls back to
 the stored status, `updateDebt` never touches `settledOn`, and `updateTask`
 never touches `completedAt`.
+
+`setGiftStatus` is what the one-tap Bought and Given buttons call. It writes the
+status and, when a gift is given with no day recorded, today in the account's
+timezone; nothing else on the row is sent, so a tap cannot overwrite a
+correction made in another tab. Its optional third argument puts back the day a
+gift had before, which is how the button's Undo works.
 
 **The privacy marker is not freely writable.** `updateFact` and `updateDebt`
 scope their lookup through the privacy where-fragment, so a private row is out

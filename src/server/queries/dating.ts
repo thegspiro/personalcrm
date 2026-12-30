@@ -20,6 +20,7 @@ export interface PipelinePerson {
   city: string | null;
   occupation: string | null;
   lastInteractionAt: Date | null;
+  isPartner: boolean;
   stageId: string | null;
   sourceLabel: string | null;
   overallRating: number | null;
@@ -107,6 +108,7 @@ async function fetchRomanticContacts(ownerId: string, includeArchived: boolean) 
       city: true,
       occupation: true,
       lastInteractionAt: true,
+      isPartner: true,
       romanticProfile: { include: { source: true } },
     },
     orderBy: [{ firstName: "asc" }],
@@ -130,6 +132,7 @@ function toPerson(
     city: row.city,
     occupation: row.occupation,
     lastInteractionAt: row.lastInteractionAt,
+    isPartner: row.isPartner,
     stageId: profile?.stageId ?? null,
     sourceLabel: profile?.source?.label ?? null,
     overallRating: profile?.overallRating ?? null,
@@ -276,6 +279,8 @@ export async function getDatingSummary(ownerId: string, quietAfterDays = 10): Pr
   const cutoff = Date.now() - quietAfterDays * 86_400_000;
   const quiet = activeStages
     .flatMap((stage) => stage.people)
+    // "Gone quiet" is a nudge to get in touch, which a partner never needs.
+    .filter((person) => !person.isPartner)
     .filter((person) => !person.lastInteractionAt || person.lastInteractionAt.getTime() < cutoff)
     .sort((a, b) => (a.lastInteractionAt?.getTime() ?? 0) - (b.lastInteractionAt?.getTime() ?? 0))
     .slice(0, 5);

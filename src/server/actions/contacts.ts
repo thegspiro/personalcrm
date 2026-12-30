@@ -24,6 +24,7 @@ import {
   privacyScope,
   type PrivacyScope,
 } from "@/server/privacy/filter";
+import { listContacts } from "@/server/queries/contacts";
 import { lockedTagsUsable } from "@/server/queries/tags";
 import {
   type ActionResult,
@@ -221,6 +222,7 @@ export async function createContact(
             cadenceDays && cadenceDays > 0 ? Math.round(cadenceDays) : null,
           isFavorite: bool(form, "isFavorite"),
           isRomantic: bool(form, "isRomantic"),
+          isPartner: bool(form, "isPartner"),
           avatarPath: storedAvatar?.publicPath ?? null,
         },
       });
@@ -319,6 +321,7 @@ export async function updateContact(form: FormData): Promise<ActionResult> {
             cadenceDays && cadenceDays > 0 ? Math.round(cadenceDays) : null,
           isFavorite: bool(form, "isFavorite"),
           isRomantic: bool(form, "isRomantic"),
+          isPartner: bool(form, "isPartner"),
           ...(storedAvatar
             ? { avatarPath: storedAvatar.publicPath }
             : removeAvatar
@@ -405,7 +408,77 @@ export async function patchContact(
   return ok();
 }
 
+/**
+ * Mark someone as your partner, or stop.
+ *
+ * Its own action rather than a `patchContact` field because the flag decides
+ * whether they are ever due: the reminder date has to be worked out again in
+ * the same transaction, both ways. Turning it off brings back the cadence they
+ * had before.
+ */
+export async function setPartner(
+  id: string,
+  isPartner: boolean,
+): Promise<ActionResult> {
+  const { ownerId } = await owner();
+  if (typeof id !== "string" || typeof isPartner !== "boolean")
+    return fail("That could not be read. Try again.");
+  if (!(await assertOwnedContact(ownerId, id)))
+    return fail("Contact not found.");
+
+  await prisma.$transaction(async (tx) => {
+    await tx.contact.update({ where: { id }, data: { isPartner } });
+    await recomputeContactActivity(tx, [id]);
+  });
+
+  revalidateContact(id);
+  return ok();
+}
+
 /** Push someone off the reach-out list for a while without logging a fake contact. */
+/** Longer than anything worth typing into a search box. */
+const SEARCH_MAX = 100;
+const SEARCH_ROWS = 30;
+
+export interface PeopleSearchResult {
+  people: Array<{
+    id: string;
+    firstName: string;
+    lastName: string | null;
+    nickname: string | null;
+    avatarPath: string | null;
+    detail: string | null;
+  }>;
+  /** Everyone who matched, which can be more than the rows sent. */
+  total: number;
+}
+
+/**
+ * Search from the list beside a person. Reads only.
+ *
+ * The same search the People page runs, so "sourdough" finds whoever you wrote
+ * it down about, and with the same privacy filter: a match on a private fact
+ * would otherwise say that something is hidden.
+ */
+export async function searchPeople(query: string): Promise<ActionResult<PeopleSearchResult>> {
+  const { ownerId, timezone } = await owner();
+  const search = typeof query === "string" ? query.trim().slice(0, SEARCH_MAX) : "";
+  if (!search) return ok({ people: [], total: 0 });
+
+  const { items, total } = await listContacts(ownerId, { search, take: SEARCH_ROWS }, timezone);
+  return ok({
+    people: items.map((person) => ({
+      id: person.id,
+      firstName: person.firstName,
+      lastName: person.lastName,
+      nickname: person.nickname,
+      avatarPath: person.avatarPath,
+      detail: [person.occupation, person.city].filter(Boolean).join(" · ") || null,
+    })),
+    total,
+  });
+}
+
 export async function snoozeContact(
   id: string,
   days: number,
