@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { methodLink } from "@/lib/contact-methods";
+import { callHref, methodLink } from "@/lib/contact-methods";
 
 describe("methodLink", () => {
   it("dials a phone number, keeping the digits and dropping the decoration", () => {
@@ -83,5 +83,33 @@ describe("methodLink", () => {
 
   it("offers nothing for an empty value", () => {
     expect(methodLink("mobile", "   ")).toEqual({ kind: "none", href: null });
+  });
+});
+
+describe("callHref", () => {
+  it("dials the first number in the order given, passing over what is not one", () => {
+    expect(
+      callHref([
+        { slug: "email", value: "sam@example.com" },
+        { slug: "mobile", value: "+1 (555) 010-2030" },
+        { slug: "work-phone", value: "555 0199" },
+      ]),
+    ).toBe("tel:+15550102030");
+  });
+
+  it("never offers to call a fax machine", () => {
+    expect(callHref([{ slug: "fax", value: "555 0100" }])).toBeNull();
+    expect(
+      callHref([
+        { slug: "fax", value: "555 0100" },
+        { slug: "mobile", value: "555 0101" },
+      ]),
+    ).toBe("tel:5550101");
+  });
+
+  it("offers nothing when no number is on file, or its type was deleted", () => {
+    expect(callHref([])).toBeNull();
+    expect(callHref([{ slug: null, value: "555 0100" }])).toBeNull();
+    expect(callHref([{ slug: "mobile", value: "ask her brother" }])).toBeNull();
   });
 });

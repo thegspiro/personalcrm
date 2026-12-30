@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Archive, BellOff, EyeOff, Heart, History, Mail, MoreVertical, Pencil, Plus, Star, Trash2 } from "lucide-react";
+import { Archive, BellOff, EyeOff, Heart, History, Mail, MoreVertical, Pencil, Phone, Plus, Star, Trash2 } from "lucide-react";
 import { cn, displayName, initialsOf } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,9 @@ const STATUS_STYLES: Record<string, string> = {
   ok: "bg-muted text-muted-foreground",
 };
 
+/** Thumb-sized on a phone, compact beside a mouse. */
+const ACTION_SIZE = "h-11 px-3.5 lg:h-8 lg:px-3";
+
 export function ContactHeader({
   contact,
   cadence,
@@ -47,6 +50,7 @@ export function ContactHeader({
   placesTruncated = false,
   allergySummary,
   datingAvailable = false,
+  callHref = null,
 }: {
   contact: {
     id: string;
@@ -87,6 +91,8 @@ export function ContactHeader({
    * treated as romantic should be absent when in doubt, not present.
    */
   datingAvailable?: boolean;
+  /** A `tel:` link for the Call button; absent when nothing on file dials. */
+  callHref?: string | null;
 }) {
   const router = useRouter();
   const [logging, setLogging] = React.useState(false);
@@ -279,23 +285,6 @@ export function ContactHeader({
               <Mail />
               Add to card list
             </DropdownMenuItem>
-            {contact.cadenceDays ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel>Snooze reminders</DropdownMenuLabel>
-                {[7, 30, 90].map((days) => (
-                  <DropdownMenuItem
-                    key={days}
-                    onSelect={() =>
-                      void run(() => snoozeContact(contact.id, days), `Snoozed ${days} days`)
-                    }
-                  >
-                    <BellOff />
-                    {days} days
-                  </DropdownMenuItem>
-                ))}
-              </>
-            ) : null}
 
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -347,11 +336,43 @@ export function ContactHeader({
       {contact.summary ? <p className="text-sm text-muted-foreground">{contact.summary}</p> : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" onClick={() => setLogging(true)}>
+        <Button size="sm" className={ACTION_SIZE} onClick={() => setLogging(true)}>
           <Plus />
           Log interaction
         </Button>
-        <Button asChild size="sm" variant="outline">
+        {callHref ? (
+          <Button asChild size="sm" variant="outline" className={ACTION_SIZE}>
+            <a href={callHref}>
+              <Phone />
+              Call
+            </a>
+          </Button>
+        ) : null}
+        {/* Only with a cadence: without one there is no reminder to put off. */}
+        {contact.cadenceDays ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline" className={ACTION_SIZE}>
+                <BellOff />
+                Snooze
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuLabel>Snooze reminders</DropdownMenuLabel>
+              {[7, 30, 90].map((days) => (
+                <DropdownMenuItem
+                  key={days}
+                  onSelect={() =>
+                    void run(() => snoozeContact(contact.id, days), `Snoozed ${days} days`)
+                  }
+                >
+                  {days} days
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+        <Button asChild size="sm" variant="outline" className={ACTION_SIZE}>
           <Link href={`/people/${contact.id}/backfill`}>
             <History />
             Backfill

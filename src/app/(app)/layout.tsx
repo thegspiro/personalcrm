@@ -83,7 +83,9 @@ export default async function AppLayout({
                   privacy.enabled && privacy.unlocked ? <LockNowButton /> : null
                 }
               />
-              <main className="pb-nav mx-auto w-full max-w-5xl px-4 pt-4 lg:px-6 lg:pb-10">
+              {/* A page showing two panes marks itself with `data-wide-page`;
+                  everything else keeps the narrower reading width. */}
+              <main className="pb-nav mx-auto w-full max-w-5xl has-[[data-wide-page]]:max-w-7xl px-4 pt-4 lg:px-6 lg:pb-10">
                 {/* Rendered on the server, so it says how old this copy actually is
                   rather than when the browser noticed it was offline. */}
                 <OfflineBanner renderedAt={new Date().toISOString()} />
