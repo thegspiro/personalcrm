@@ -10,7 +10,7 @@ import { Icon } from "@/components/nav/icon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ListCapNotice } from "@/components/ui/list-cap-notice";
 import { CardsHeader, CardsUnavailable } from "@/components/cards/cards-header";
-import { HouseholdAddForm, RecipientAddForm, RecipientList } from "@/components/cards/recipient-form";
+import { AddToCardList, RecipientList } from "@/components/cards/recipient-form";
 
 export const metadata: Metadata = { title: "Card list" };
 export const dynamic = "force-dynamic";
@@ -54,8 +54,12 @@ export default async function CardRecipientsPage() {
         current="recipients"
       />
 
-      <RecipientAddForm contacts={contacts} cardTypes={cardTypes} />
-      <HouseholdAddForm households={households} />
+      <AddToCardList
+        startOpen={recipients.length === 0}
+        contacts={contacts}
+        cardTypes={cardTypes}
+        households={households}
+      />
 
       {recipients.length === 0 ? (
         <EmptyState

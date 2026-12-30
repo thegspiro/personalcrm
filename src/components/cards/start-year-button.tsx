@@ -24,7 +24,7 @@ export function StartYearButton({
   return (
     <form action={(form) => void run(() => startSeasonAction(form), `Cards are ready for ${year}.`)}>
       <input type="hidden" name="year" value={year} />
-      <SubmitButton size="sm" variant={variant}>
+      <SubmitButton size="sm" variant={variant} className="h-11 lg:h-8">
         {label}
       </SubmitButton>
     </form>
