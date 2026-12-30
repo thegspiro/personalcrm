@@ -11,6 +11,7 @@ import {
   participantsOf,
   recomputeContactActivity,
   refreshStartedSpans,
+  repairSnoozedReminders,
   resequenceDateEntries,
 } from "@/server/services/contact-activity";
 
@@ -520,5 +521,76 @@ describe.skipIf(!hasTestDatabase)("recomputeContactActivity with an end date", (
 
       expect(await prisma.$transaction((tx) => refreshStartedSpans(tx, NOW))).toBe(0);
     });
+  });
+});
+
+describe.skipIf(!hasTestDatabase)("repairSnoozedReminders", () => {
+  const NOW = new Date("2026-06-15T16:00:00.000Z");
+  const DAY = 86_400_000;
+  let ownerId: string;
+
+  beforeEach(async () => {
+    await reset();
+    ownerId = (await createTestUser()).id;
+  });
+
+  /** A contact as the old rule stored them: due a cadence after the snooze. */
+  async function snoozed(cadenceDays: number, snoozedUntil: Date, lastSpoke: Date) {
+    const contact = await prisma.contact.create({
+      data: {
+        ownerId,
+        firstName: "Sam",
+        cadenceDays,
+        snoozedUntil,
+        lastInteractionAt: lastSpoke,
+        nextTouchAt: new Date(snoozedUntil.getTime() + cadenceDays * DAY),
+      },
+    });
+    await prisma.interaction.create({
+      data: {
+        ownerId,
+        occurredAt: lastSpoke,
+        title: "Coffee",
+        participants: { create: [{ contactId: contact.id }] },
+      },
+    });
+    return contact;
+  }
+
+  const repair = () => prisma.$transaction((tx) => repairSnoozedReminders(tx, NOW));
+  const nextTouch = async (id: string) =>
+    (await prisma.contact.findUniqueOrThrow({ where: { id } })).nextTouchAt?.toISOString();
+
+  it("moves a reminder back to the end of the snooze, once", async () => {
+    const contact = await snoozed(
+      90, new Date("2026-06-20T04:00:00.000Z"), new Date("2026-03-01T12:00:00.000Z"),
+    );
+
+    expect(await repair()).toBe(1);
+    expect(await nextTouch(contact.id)).toBe("2026-06-20T04:00:00.000Z");
+    expect(await repair()).toBe(0);
+  });
+
+  it("makes someone due when their snooze has already ended", async () => {
+    const contact = await snoozed(
+      90, new Date("2026-06-01T04:00:00.000Z"), new Date("2026-02-01T12:00:00.000Z"),
+    );
+
+    expect(await repair()).toBe(1);
+    expect(await nextTouch(contact.id)).toBe("2026-06-01T04:00:00.000Z");
+  });
+
+  it("leaves a reminder that is due or nearly due, so it is not sent twice", async () => {
+    // Stored reminders of 14 June (passed) and 16 June (inside the margin).
+    const passed = await snoozed(
+      7, new Date("2026-06-07T04:00:00.000Z"), new Date("2026-05-01T12:00:00.000Z"),
+    );
+    const near = await snoozed(
+      7, new Date("2026-06-09T04:00:00.000Z"), new Date("2026-05-01T12:00:00.000Z"),
+    );
+
+    expect(await repair()).toBe(0);
+    expect(await nextTouch(passed.id)).toBe("2026-06-14T04:00:00.000Z");
+    expect(await nextTouch(near.id)).toBe("2026-06-16T04:00:00.000Z");
   });
 });
