@@ -53,14 +53,34 @@ describe("computeNextTouchAt", () => {
     expect(next!.toISOString()).toBe("2026-01-11T12:00:00.000Z");
   });
 
-  it("counts from the snooze when the snooze is later than the last interaction", () => {
+  it("brings someone back the day the snooze ends, not a cadence later", () => {
+    const next = computeNextTouchAt({
+      cadenceDays: 90,
+      lastInteractionAt: new Date("2026-03-01T12:00:00Z"),
+      snoozedUntil: new Date("2026-06-20T04:00:00Z"),
+      createdAt: CREATED,
+    });
+    expect(next!.toISOString()).toBe("2026-06-20T04:00:00.000Z");
+  });
+
+  it("never brings someone forward when the snooze is shorter than the time left", () => {
     const next = computeNextTouchAt({
       cadenceDays: 30,
       lastInteractionAt: new Date("2026-06-01T12:00:00Z"),
       snoozedUntil: new Date("2026-06-20T12:00:00Z"),
       createdAt: CREATED,
     });
-    expect(next!.toISOString()).toBe("2026-07-20T12:00:00.000Z");
+    expect(next!.toISOString()).toBe("2026-07-01T12:00:00.000Z");
+  });
+
+  it("keeps a snooze that outlasts a check-in logged during it", () => {
+    const next = computeNextTouchAt({
+      cadenceDays: 7,
+      lastInteractionAt: new Date("2026-06-05T12:00:00Z"),
+      snoozedUntil: new Date("2026-08-30T04:00:00Z"),
+      createdAt: CREATED,
+    });
+    expect(next!.toISOString()).toBe("2026-08-30T04:00:00.000Z");
   });
 
   it("ignores a snooze that has already been overtaken by an interaction", () => {
