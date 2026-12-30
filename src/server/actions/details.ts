@@ -2462,6 +2462,7 @@ export async function completePlan(form: FormData): Promise<ActionResult> {
     occurredAt,
     title: existing.title,
     notes: str(form, "notes") ?? null,
+    isPrivate: bool(form, "isPrivate"),
     location: existing.location,
     locationId: refs.locationId,
     participants: { create: [{ contactId }] },

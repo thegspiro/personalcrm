@@ -554,6 +554,13 @@ since the participant rows cascade with it — as `updateDateEntry` does.
 Create and update validate and persist the nullable `wouldDoAgain` and
 `nextTimeNotes` retrospective fields. Saved-plan preparation notes are shown as
 context and are never silently copied into that private retrospective.
+A `planId` on `createDateEntry` is claimed before anything is written
+(`claimPlanForDate`), so a second tab or a replayed POST is refused with "already
+finished" instead of logging the evening twice. Where the dating layer is on
+screen, ticking off a plan that names someone opens this action's short form, so
+it becomes a date; everywhere else, `/ideas` included, `completePlan` still files
+a hangout. `completePlan` takes an optional `isPrivate`, so saving as a hangout
+from that form keeps the choice to hide it.
 `markAsRomantic` and `convertToFriend` are mirrors, and each sets nothing but
 the one flag the pipeline reads: `convertToFriend` clears `isRomantic` and keeps
 the profile, dates, flags and notes, and `markAsRomantic` sets it again without
