@@ -166,7 +166,7 @@ test("the end day of something under way is withheld while locked", async ({ pag
   const form = page.locator("form").filter({ hasText: "From " }).first();
   await form.getByLabel("Ends (optional)").fill(endDay);
   await form.getByRole("button", { name: "Log it" }).click();
-  await expect(page.getByText("Logged")).toBeVisible();
+  await expect(page.getByText("Logged", { exact: true })).toBeVisible();
 
   // A fresh session, so the lock is closed.
   await page.goto(url);
