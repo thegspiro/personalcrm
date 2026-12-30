@@ -221,6 +221,7 @@ export async function createContact(
             cadenceDays && cadenceDays > 0 ? Math.round(cadenceDays) : null,
           isFavorite: bool(form, "isFavorite"),
           isRomantic: bool(form, "isRomantic"),
+          isPartner: bool(form, "isPartner"),
           avatarPath: storedAvatar?.publicPath ?? null,
         },
       });
@@ -319,6 +320,7 @@ export async function updateContact(form: FormData): Promise<ActionResult> {
             cadenceDays && cadenceDays > 0 ? Math.round(cadenceDays) : null,
           isFavorite: bool(form, "isFavorite"),
           isRomantic: bool(form, "isRomantic"),
+          isPartner: bool(form, "isPartner"),
           ...(storedAvatar
             ? { avatarPath: storedAvatar.publicPath }
             : removeAvatar
@@ -399,6 +401,33 @@ export async function patchContact(
     if (patch.cadenceDays !== undefined) {
       await recomputeContactActivity(tx, [id]);
     }
+  });
+
+  revalidateContact(id);
+  return ok();
+}
+
+/**
+ * Mark someone as your partner, or stop.
+ *
+ * Its own action rather than a `patchContact` field because the flag decides
+ * whether they are ever due: the reminder date has to be worked out again in
+ * the same transaction, both ways. Turning it off brings back the cadence they
+ * had before.
+ */
+export async function setPartner(
+  id: string,
+  isPartner: boolean,
+): Promise<ActionResult> {
+  const { ownerId } = await owner();
+  if (typeof id !== "string" || typeof isPartner !== "boolean")
+    return fail("That could not be read. Try again.");
+  if (!(await assertOwnedContact(ownerId, id)))
+    return fail("Contact not found.");
+
+  await prisma.$transaction(async (tx) => {
+    await tx.contact.update({ where: { id }, data: { isPartner } });
+    await recomputeContactActivity(tx, [id]);
   });
 
   revalidateContact(id);

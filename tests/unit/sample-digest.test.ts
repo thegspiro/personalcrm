@@ -33,7 +33,7 @@ describe("the sample digest", () => {
     // The point of sending a sample is to see what a real digest will look like
     // on that channel. One that showed a single line would prove the transport
     // and nothing about the layout.
-    for (const heading of ["Important dates", "Keep in touch", "Tasks", "Coming up (next 14 days)"]) {
+    for (const heading of ["Important dates", "Your partner", "Keep in touch", "Tasks", "Coming up (next 14 days)"]) {
       expect(TEST_NOTIFICATION_BODY).toContain(`${heading}\n-`);
     }
     for (const timing of ["(3 days overdue)", "(due today)", "(tomorrow, ", "(in 2 days, ", ", turning 40"]) {
@@ -49,7 +49,7 @@ describe("the sample digest", () => {
     // and something reading this instead of reading them needs telling.
     expect(TEST_NOTIFICATION_DATA.sample).toBe(true);
     expect(TEST_NOTIFICATION_DATA.policy).toBe("DAILY_DIGEST");
-    expect(TEST_NOTIFICATION_DATA.items).toHaveLength(6);
+    expect(TEST_NOTIFICATION_DATA.items).toHaveLength(7);
     for (const item of TEST_NOTIFICATION_DATA.items ?? []) {
       if (item.contactName) expect(item.contactName).toMatch(/ Example$/);
       expect(item.date).toMatch(/^2030-06-\d\d$/);

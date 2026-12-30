@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Archive, BellOff, EyeOff, Heart, History, Mail, MoreVertical, Pencil, Phone, Plus, Star, Trash2 } from "lucide-react";
+import { Archive, BellOff, EyeOff, Heart, HeartHandshake, History, Mail, MoreVertical, Pencil, Phone, Plus, Star, Trash2 } from "lucide-react";
 import { cn, displayName, initialsOf } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,7 @@ import { methodLink } from "@/lib/contact-methods";
 import { cadenceLabel } from "@/lib/cadence";
 import { formatPartialDate, type DatePrecision } from "@/lib/date-precision";
 import type { PlainDate } from "@/lib/dates";
-import { deleteContact, patchContact, setContactArchived, snoozeContact } from "@/server/actions/contacts";
+import { deleteContact, patchContact, setContactArchived, setPartner, snoozeContact } from "@/server/actions/contacts";
 import { createRecipientAction } from "@/server/actions/cards";
 import { markAsRomantic } from "@/server/actions/dating";
 import { setPrivate } from "@/server/actions/privacy";
@@ -68,6 +68,7 @@ export function ContactHeader({
     isFavorite: boolean;
     isArchived: boolean;
     isRomantic: boolean;
+    isPartner: boolean;
     isPrivate: boolean;
     cadenceDays: number | null;
     birthDate: PlainDate | null;
@@ -175,6 +176,12 @@ export function ContactHeader({
                 {contact.category.label}
               </span>
             ) : null}
+            {contact.isPartner ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-accent-3 px-2 py-0.5 text-[11px] font-medium text-accent-11">
+                <HeartHandshake className="size-3" />
+                Partner
+              </span>
+            ) : null}
             {cadence.message ? (
               <span
                 className={cn(
@@ -233,6 +240,19 @@ export function ContactHeader({
             >
               <Star />
               {contact.isFavorite ? "Remove favorite" : "Make favorite"}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() =>
+                void run(
+                  () => setPartner(contact.id, !contact.isPartner),
+                  contact.isPartner
+                    ? "No longer marked as your partner"
+                    : "Marked as your partner. No more reminders to reach out.",
+                )
+              }
+            >
+              <HeartHandshake />
+              {contact.isPartner ? "Not my partner" : "This is my partner"}
             </DropdownMenuItem>
             {/* Only the way in. Leaving the pipeline is "Just a friend" in the
                 dating section itself, which is on screen whenever this person
@@ -348,8 +368,9 @@ export function ContactHeader({
             </a>
           </Button>
         ) : null}
-        {/* Only with a cadence: without one there is no reminder to put off. */}
-        {contact.cadenceDays ? (
+        {/* Only with a cadence in force: without one, or for a partner, there is
+            no reminder to put off. */}
+        {contact.cadenceDays && !contact.isPartner ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="sm" variant="outline" className={ACTION_SIZE}>
@@ -380,7 +401,7 @@ export function ContactHeader({
         </Button>
         <span className="text-xs text-muted-foreground">
           {cadence.lastSeen ?? "Nothing logged yet"}
-          {contact.cadenceDays ? ` · ${cadenceLabel(contact.cadenceDays)}` : ""}
+          {contact.cadenceDays && !contact.isPartner ? ` · ${cadenceLabel(contact.cadenceDays)}` : ""}
         </span>
       </div>
 

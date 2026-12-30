@@ -75,6 +75,7 @@ export type MergeableField = Extract<
   | "summary"
   | "isFavorite"
   | "cadenceDays"
+  | "isPartner"
 >;
 
 export type MergeFields = Pick<Prisma.ContactUncheckedUpdateInput, MergeableField>;

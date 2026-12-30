@@ -15,6 +15,8 @@ import {
   getUpcomingDates,
   getUpcomingInteractions,
 } from "@/server/queries/dashboard";
+import { listPartnerOverviews } from "@/server/queries/partner";
+import { PartnerCard } from "@/components/partner/partner-card";
 import { getHappeningsDigest } from "@/server/queries/happenings";
 import { QuickAddWidget } from "@/components/dashboard/quick-add";
 import { fieldsFor } from "@/server/queries/custom-fields";
@@ -83,6 +85,7 @@ export default async function HomePage() {
     datingSummary,
     interactionFields,
     placeSuggestions,
+    partners,
   ] = await Promise.all([
     enabled.has("quick-add") ? listContactOptions(user.id) : [],
     enabled.has("quick-add") ? listTerms(user.id, "INTERACTION_TYPE") : [],
@@ -116,6 +119,7 @@ export default async function HomePage() {
     enabled.has("quick-add")
       ? listPlaceSuggestions(user.id, timezone)
       : { items: [], truncated: false },
+    enabled.has("partner") ? listPartnerOverviews(user.id, timezone) : [],
   ]);
 
   const mapInteractions = (rows: typeof recent) =>
@@ -137,6 +141,14 @@ export default async function HomePage() {
         placesTruncated={placeSuggestions.truncated}
       />
     ),
+    partner:
+      partners.length > 0 ? (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
+          {partners.map((partner) => (
+            <PartnerCard key={partner.id} partner={partner} onHome />
+          ))}
+        </div>
+      ) : null,
     overdue: <OverdueWidget contacts={overdue} />,
     "upcoming-dates": <UpcomingDatesWidget dates={upcomingDates} />,
     happenings: <HappeningsWidget digest={happenings} />,

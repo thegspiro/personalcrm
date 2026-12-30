@@ -43,6 +43,7 @@ export async function recomputeContactActivity(
       id: true,
       ownerId: true,
       cadenceDays: true,
+      isPartner: true,
       snoozedUntil: true,
       createdAt: true,
       lastInteractionAt: true,
@@ -87,7 +88,11 @@ export async function recomputeContactActivity(
   for (const contact of contacts) {
     const lastInteractionAt = lastByContact.get(contact.id) ?? null;
     const nextTouchAt = computeNextTouchAt({
-      cadenceDays: contact.cadenceDays,
+      // A partner is never due. Ignored here
+      // rather than cleared, because every overdue list, count and reminder
+      // reads `nextTouchAt`, and the cadence is there to come back to if they
+      // stop being your partner.
+      cadenceDays: contact.isPartner ? null : contact.cadenceDays,
       lastInteractionAt,
       snoozedUntil: contact.snoozedUntil,
       createdAt: contact.createdAt,

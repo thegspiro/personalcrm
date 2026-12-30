@@ -97,7 +97,11 @@ and explicitly exclude the current token hash.
 ### Contacts — `actions/contacts.ts`
 
 `createContact`, `updateContact`, `updateContactBirthday`, `patchContact`,
-`snoozeContact`, `deleteContact`, `setContactArchived`.
+`snoozeContact`, `setPartner`, `deleteContact`, `setContactArchived`.
+
+`setPartner` recomputes the contact's activity in the same transaction. A
+partner's `nextTouchAt` is always null; `cadenceDays` is kept, so unmarking
+them brings their old reminder back.
 
 `deleteContact` sweeps the contact's `CustomFieldValue` rows explicitly —
 `entityId` is not a foreign key, so nothing cascades. In the same transaction it
