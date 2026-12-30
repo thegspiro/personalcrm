@@ -219,6 +219,47 @@ export async function refreshStartedSpans(tx: Tx, now: Date = new Date()): Promi
  */
 const LEGACY_REPAIR_MARGIN_MS = 2 * 86_400_000;
 
+/**
+ * Bring back people an earlier snooze rule pushed out too far.
+ *
+ * `computeNextTouchAt` used to restart the whole cadence when a snooze ended,
+ * so a contact snoozed before that was corrected has a reminder stored a full
+ * cadence late, and nothing would move it until some unrelated save recomputed
+ * them. The old rule leaves a fingerprint: a stored reminder exactly one
+ * cadence after the end of the snooze.
+ *
+ * Only reminders more than `LEGACY_REPAIR_MARGIN_MS` off are moved, for the
+ * reason given on `refreshStartedSpans`: the delivery key is the full
+ * timestamp, so moving one that has gone out would send it again.
+ *
+ * Safe to run at every boot, which also covers a restored older dump: a
+ * contact recomputed under the current rule no longer matches, except where
+ * both rules agree and there is nothing to change. Returns how many reminders
+ * actually moved.
+ */
+export async function repairSnoozedReminders(tx: Tx, now: Date = new Date()): Promise<number> {
+  const farOff = new Date(now.getTime() + LEGACY_REPAIR_MARGIN_MS);
+  const stale = await tx.$queryRaw<Array<{ id: string; nextTouchAt: Date }>>`
+    SELECT id, nextTouchAt
+    FROM Contact
+    WHERE snoozedUntil IS NOT NULL
+      AND cadenceDays > 0
+      AND nextTouchAt > ${farOff}
+      AND nextTouchAt = DATE_ADD(snoozedUntil, INTERVAL cadenceDays DAY)
+  `;
+  if (stale.length === 0) return 0;
+
+  const ids = stale.map((row) => row.id);
+  await recomputeContactActivity(tx, ids, now);
+
+  const before = new Map(stale.map((row) => [row.id, new Date(row.nextTouchAt)]));
+  const after = await tx.contact.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, nextTouchAt: true },
+  });
+  return after.filter((row) => !sameInstant(before.get(row.id), row.nextTouchAt)).length;
+}
+
 /** Every contact who took part in the given interactions. */
 export async function participantsOf(tx: Tx, interactionIds: string[]): Promise<string[]> {
   if (interactionIds.length === 0) return [];

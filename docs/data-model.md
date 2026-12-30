@@ -389,9 +389,9 @@ The centre of the model.
 | `isPartner` | `bool` | Your partner. Keeps `nextTouchAt` null whatever `cadenceDays` says, and adds the partner card. Independent of `isRomantic`, and more than one is allowed |
 | `isPrivate` | `bool` | Hidden everywhere until the privacy lock is opened |
 | `cadenceDays` | `int?` | Keep-in-touch cadence. Null = not tracked. Kept but not acted on while `isPartner` is set |
-| `snoozedUntil` | `datetime?` | |
+| `snoozedUntil` | `datetime?` | Local midnight of the day a snooze ends. Holds `nextTouchAt` back until then; does not restart the cadence |
 | `lastInteractionAt` | `datetime?` | **Denormalised.** Written only by `contact-activity.ts`, always from full history: the latest `occurredAt` among interactions that have started, or the latest `endsOn` day in the owner's timezone (local noon of it) when that is later. In the future while an end-dated interaction is under way |
-| `nextTouchAt` | `datetime?` | Derived from the two above |
+| `nextTouchAt` | `datetime?` | Derived from the three above: the last interaction (or `createdAt`) plus `cadenceDays`, or `snoozedUntil` when that is later |
 
 Indexes: `(ownerId, isArchived, lastName)`, `(ownerId, isArchived, firstName)`,
 `(ownerId, nextTouchAt)`, `(ownerId, isRomantic, isArchived)`, `categoryId`,
