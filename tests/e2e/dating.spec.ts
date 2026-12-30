@@ -209,6 +209,50 @@ test("the dating page keeps date ideas saved for nobody in particular", async ({
   await expect(page.getByText(`Kayak the Potomac ${STAMP}`)).toBeVisible();
 });
 
+test("a planned date moves from Coming up to a logged date", async ({ page }) => {
+  await ensureSignedIn(page);
+  const name = personName();
+  const title = `Night market ${STAMP}`;
+  await page.goto("/dating");
+
+  const card = page.locator("li").filter({ has: page.getByLabel(`Stage for ${name}`) });
+  await expect(card.getByText("Last date")).toBeVisible();
+  await card.getByRole("button", { name: `Plan a date with ${name}` }).click();
+  const planSheet = page.getByRole("dialog");
+  await planSheet.getByLabel("What do you want to do?").fill(title);
+  await planSheet.getByRole("button", { name: "Which day?" }).click();
+  await page.getByRole("button", { name: "Today", exact: true }).click();
+  await planSheet.getByRole("button", { name: "Save plan" }).click();
+
+  // It heads the page, carrying the note left after an earlier date.
+  const upcoming = page.getByRole("region", { name: "Coming up" });
+  const row = upcoming.getByRole("listitem").filter({ hasText: title });
+  await expect(row).toBeVisible();
+  await expect(row.getByText("You wanted to remember")).toBeVisible();
+  await expect(card.getByText("Next date")).toBeVisible();
+
+  await row.getByRole("button", { name: "Say how it went" }).click();
+  const log = page.getByRole("dialog");
+  await log.getByRole("radiogroup", { name: "How was it?" }).getByLabel("4 out of 5").click();
+  await log.getByText("Yes", { exact: true }).click();
+  await log.getByRole("button", { name: "Log date" }).click();
+
+  await expect(upcoming.getByText(title)).toHaveCount(0);
+  await expect(card.getByText("You'd do the last one again. Plan another?")).toBeVisible();
+  // A date on their page, not only a hangout in the timeline.
+  await page.goto(contactUrl);
+  await expect(page.getByText(/^Date 5/)).toBeVisible();
+});
+
+test("the patterns page says how many rated dates it still needs", async ({ page }) => {
+  await ensureSignedIn(page);
+  await page.goto("/dating");
+  await page.getByRole("link", { name: "Patterns" }).click();
+  await page.waitForURL(/\/dating\/patterns$/);
+  await expect(page.getByRole("heading", { name: "What works for you" })).toBeVisible();
+  await expect(page.getByText("Not enough rated dates yet")).toBeVisible();
+});
+
 test("compare sorts and opens a side-by-side", async ({ page }) => {
   await ensureSignedIn(page);
   await page.goto("/dating/compare");

@@ -251,6 +251,11 @@ navigation and the dashboard altogether.
 
 - **Every dating write re-checks the lock.** Server actions are public POST
   endpoints; they do not trust that the page was gated.
+- **The dating page's upcoming, unlogged and patterns reads take the same
+  fragments.** `queries/dating-outlook.ts` filters by contact and by
+  interaction as well as sitting behind the page gate, and `/dating/patterns`
+  redirects to the lock before it reads anything. `/ideas` can be saved offline,
+  so it is never told which plans belong to someone being dated.
 - **Date retrospectives stay in the locked dating layer.** Repeat-date queries
   are owner-scoped and run only after unlock; private `nextTimeNotes` are never
   copied into the non-private `Plan.notes` field.

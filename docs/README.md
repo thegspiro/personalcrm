@@ -61,7 +61,7 @@ packaged as one container with the database built in.
 | People | `/people` | Contacts, phone numbers and addresses, facts, dates, significant moments, gifts, debts, dietary needs |
 | Timeline | `/timeline` | Every interaction, unified |
 | Family | `/family` | Households, relationship graph, generation banding grouped by tier, suggestions; relatives can be linked and households renamed from the page itself |
-| Dating | `/dating` | Optional layer; pipeline, date log, flags, comparison |
+| Dating | `/dating` | Optional layer; upcoming dates and how they went, pipeline, date log, flags, comparison, patterns in your ratings |
 | Ideas | `/ideas` | Conversation starters, and plans — things to do with someone |
 | Follow-ups | `/tasks` | Due contact cadences and manual tasks in separate sections |
 | Gifts | `/gifts` | Both directions |
