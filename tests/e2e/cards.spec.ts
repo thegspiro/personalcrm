@@ -149,6 +149,13 @@ async function stat(page: Page, label: string): Promise<number> {
   return Number(text!.match(/(\d+)\s*$/)![1]);
 }
 
+/** Open a card's row: a closed one shows only what is left to do. */
+async function openCard(card: Locator) {
+  const toggle = card.getByRole("heading").getByRole("button");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+}
+
 /** On the label page: enter the password if the re-entry window is not open. */
 async function passLabelGate(page: Page) {
   await expect(
@@ -170,13 +177,16 @@ async function openOneLabel(
   await page.goto(`/cards?year=${YEAR}`);
   // Every project prints a card with this same name. Cards sharing a name
   // keep the order their recipients were added, so this project's is last.
-  await page
+  const card = page
+    .getByRole("article", { name: envelopeName, exact: true })
+    .last();
+  await openCard(card);
+  await card
     .getByRole("link", {
       name: new RegExp(
         `^(Print|Reprint) label for ${escapeRegExp(envelopeName)}$`,
       ),
     })
-    .last()
     .click();
   await page.waitForURL(/\/labels\?cards=/);
   await passLabelGate(page);
@@ -262,6 +272,9 @@ test("people with addresses go on the card list, from a profile and from the pic
   });
 
   await page.goto("/cards/recipients");
+  // The list comes first; an empty one opens the adding part by itself.
+  const adding = page.getByRole("button", { name: "Add to the list" });
+  if (await adding.isVisible()) await adding.click();
   const add = page.getByRole("region", { name: "Add people" });
   await add.getByLabel("Search people").fill(TWO());
   await add.getByRole("button", { name: TWO() }).click();
@@ -315,7 +328,16 @@ test("a standard message and a personal note survive a reload", async ({
 
   await page.goto(`/cards?year=${YEAR}`);
   const card = page.getByRole("article", { name: ONE(), exact: true });
+  // Closed, the note is out of the way; closing again keeps what was typed.
+  await expect(card.getByLabel("Personal note")).toBeHidden();
+  await openCard(card);
+  // One box: opening a card once drew the note twice.
+  await expect(card.getByLabel("Personal note")).toHaveCount(1);
   await card.getByLabel("Personal note").fill(NOTE());
+  await card.getByRole("heading").getByRole("button").click();
+  await expect(card.getByLabel("Personal note")).toBeHidden();
+  await openCard(card);
+  await expect(card.getByLabel("Personal note")).toHaveValue(NOTE());
   await card.getByRole("button", { name: "Save note" }).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.reload();
@@ -327,6 +349,7 @@ test("a standard message and a personal note survive a reload", async ({
 
   // This card's own from line, in place of the account's.
   const fromCard = page.getByRole("article", { name: ONE(), exact: true });
+  await openCard(fromCard);
   await fromCard.getByLabel("From line").fill(FROM_LINE());
   await fromCard.getByRole("button", { name: "Save from line" }).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
@@ -409,12 +432,38 @@ test("the label page asks for the password first, is never cached, and marks lab
     .poll(() => stat(page, "Labels printed"))
     .toBeGreaterThanOrEqual(printedBefore + 2);
   for (const name of [ONE(), TWO()]) {
+    const card = page.getByRole("article", { name, exact: true });
+    await expect(card.getByText("Ready to send")).toBeVisible();
+    await openCard(card);
     await expect(
-      page
-        .getByRole("article", { name, exact: true })
-        .getByText("Label printed", { exact: true }),
+      card.getByText("Label printed", { exact: true }),
     ).toBeVisible();
   }
+
+  // Sent in one tap from the closed row, and taken back from the open one.
+  const sent = page.getByRole("article", { name: ONE(), exact: true });
+  await sent.getByRole("button", { name: `Mark sent: ${ONE()}` }).click();
+  await expect(sent.getByText("Sent", { exact: true }).first()).toBeVisible();
+  await sent.getByRole("button", { name: "Undo sent" }).click();
+  await expect(sent.getByText("Ready to send")).toBeVisible();
+});
+
+test("the address warning opens the cards it is about", async ({ page }) => {
+  await ensureSignedIn(page);
+  const person = `No address ${project()} ${STAMP}`;
+  const url = await createContact(page, person);
+  await addToCardListFromProfile(page, url);
+  await startYear(page);
+
+  await page
+    .getByRole("link", { name: /cards? (is|are) missing a mailing address$/ })
+    .click();
+  await page.waitForURL(/filter=missing/);
+  const card = page.getByRole("article", { name: person, exact: true });
+  await expect(card.getByText("Needs an address")).toBeVisible();
+  await expect(
+    page.getByRole("article", { name: ONE(), exact: true }),
+  ).toHaveCount(0);
 });
 
 test("every label font loads, and a long name and four-line address stay on one label", async ({

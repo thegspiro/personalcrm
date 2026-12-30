@@ -321,7 +321,7 @@ can mutate data while disconnected.
 
 | Route | Classification | Offline/privacy rule |
 | --- | --- | --- |
-| `/` | Cacheable read-only | Allowed by the account-wide gate only when the dating layer is not rendered. |
+| `/` | Cacheable read-only | Allowed by the account-wide gate only when the dating layer is not rendered. The list of people and the next person due read through the same filtered queries as `/people/[id]`. |
 | `/people` | Cacheable read-only | Contact query is privacy-filtered; account-wide gate still applies. |
 | `/people/[id]` | Cacheable read-only | Conditional: only a non-private contact with no dating section, plus the account-wide gate. The people list beside the person carries other names and due dates, all privacy-filtered and covered by that same gate. Query strings are cached as distinct pages. |
 | `/people/friends` | Cacheable read-only | Associates, their links and their note counts are privacy-filtered — an associate known only through private contacts, and a note heard from one, are withheld; account-wide gate applies. |
@@ -337,7 +337,7 @@ can mutate data while disconnected.
 | `/locations/[id]` | Deliberately unavailable | Has not opted in: a place page names everyone recorded there, and the set changes as soon as the lock does. |
 | `/offline` | Cacheable read-only | Precached by the worker at install. It is what an uncached page falls back to, so it has to be there before the network is not. |
 | `/settings` | Deliberately unavailable | Contains security, privacy, account, notification, and integration controls. |
-| `/more` | Deliberately unavailable | Navigation-only page has not opted in; its destinations retain their own policies. |
+| `/more` (labelled Lists) | Deliberately unavailable | Navigation-only page has not opted in; its destinations retain their own policies. |
 | `/unlock` | Deliberately unavailable | The privacy boundary must always be evaluated live. |
 | `/login`, `/signup`, `/setup`, `/welcome` | Deliberately unavailable | Authentication and onboarding state must always be evaluated live. |
 | `/api/health` | Deliberately unavailable | A cached health response would be false; the worker never handles `/api/*`. |

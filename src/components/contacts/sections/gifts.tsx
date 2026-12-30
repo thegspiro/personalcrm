@@ -9,6 +9,7 @@ import { DateField } from "@/components/form/date-field";
 import { TermSelect, type TermOption } from "@/components/form/term-select";
 import { SectionCard, SectionEmpty, SectionRow } from "../section-card";
 import { useAction, useAddAction, useEditAction } from "@/components/form/use-action";
+import { GiftSteps } from "@/components/gifts/gift-steps";
 import { formatMoney } from "@/lib/format";
 import { plainDateKey, type PlainDate } from "@/lib/dates";
 import { createGift, deleteGift, updateGift } from "@/server/actions/details";
@@ -198,6 +199,7 @@ export function GiftsSection({
                 .filter(Boolean)
                 .join(" · ")}
             </p>
+            <GiftSteps gift={gift} />
           </SectionRow>
         ))
       )}

@@ -244,6 +244,20 @@ export function todayInTz(timeZone: string, now: Date = new Date()): PlainDate {
   return calendarDateInTz(now, timeZone);
 }
 
+/**
+ * The moment to store for something that carries a day and no time: noon, which
+ * no timezone or clock change can push onto another date.
+ *
+ * Except on the morning of that very day, when noon has not come yet. A future
+ * interaction is not contact, so "coffee with Sarah" typed at nine left her
+ * overdue until lunchtime. Then it is now, which is still the right day.
+ */
+export function instantForDay(date: PlainDate, timeZone: string, now: Date = new Date()): Date {
+  const noon = new Date(zonedStartOfDay(date, timeZone).getTime() + 12 * 3_600_000);
+  const isToday = comparePlainDates(date, calendarDateInTz(now, timeZone)) === 0;
+  return isToday && noon > now ? now : noon;
+}
+
 export type Recurrence = "NONE" | "ANNUAL" | "MONTHLY";
 export type OccurrencePrecision = "DAY" | "MONTH" | "YEAR" | "MONTH_DAY";
 

@@ -68,16 +68,20 @@ export function OverdueWidget({ contacts }: { contacts: OverdueContact[] }) {
             <Avatar className="size-8">
               <AvatarFallback>{initialsOf(contact.firstName, contact.lastName)}</AvatarFallback>
             </Avatar>
-            <span className="min-w-0 flex-1 truncate text-sm">{displayName(contact)}</span>
-            <span
-              className={cn(
-                "shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium",
-                upcoming
-                  ? "bg-accent/12 text-accent-11"
-                  : "bg-destructive/12 text-destructive-11",
-              )}
-            >
-              {dueLabel(contact.daysUntilDue)}
+            {/* Under the name on a phone: at the right edge the floating button
+                sits on top of it. */}
+            <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:gap-2.5">
+              <span className="min-w-0 max-w-full truncate text-sm sm:flex-1">{displayName(contact)}</span>
+              <span
+                className={cn(
+                  "shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium",
+                  upcoming
+                    ? "bg-accent/12 text-accent-11"
+                    : "bg-destructive/12 text-destructive-11",
+                )}
+              >
+                {dueLabel(contact.daysUntilDue)}
+              </span>
             </span>
           </Link>
         </li>

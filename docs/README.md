@@ -64,7 +64,7 @@ packaged as one container with the database built in.
 | Dating | `/dating` | Optional layer; pipeline, date log, flags, comparison |
 | Ideas | `/ideas` | Conversation starters, and plans — things to do with someone |
 | Follow-ups | `/tasks` | Due contact cadences and manual tasks in separate sections |
-| Gifts | `/gifts` | Both directions |
+| Gifts | `/gifts` | Both directions, grouped by what is left to do: to buy, ready to give, given, received. Add one, open its shop link, or mark it bought or given from here |
 | Cards | `/cards` | Holiday cards: a standing list of who gets one, a year at a time, standard messages and personal notes, mailing labels. Card text is encrypted at rest under `DATA_ENCRYPTION_KEY` |
 | Places | `/locations` | Venues shared by interactions and plans; who you saw there, what is planned, and an optional address lookup |
 | Settings | `/settings` | Account, Look, Fields, Types, Tags, Home, Reminders, Quick add, Places, Privacy, Data (export, import, calendar subscription), App |
