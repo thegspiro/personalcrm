@@ -10,6 +10,7 @@ import {
 import {
   participantsOf,
   recomputeContactActivity,
+  refreshStartedInteractions,
   refreshStartedSpans,
   repairSnoozedReminders,
   resequenceDateEntries,
@@ -392,6 +393,54 @@ describe.skipIf(!hasTestDatabase)("recomputeContactActivity with an end date", (
 
     expect((await read(a.id)).lastInteractionAt?.toISOString()).toBe("2026-11-26T23:00:00.000Z");
     expect((await read(b.id)).lastInteractionAt?.toISOString()).toBe("2026-12-01T02:00:00.000Z");
+  });
+
+  describe("refreshStartedInteractions", () => {
+    const refresh = (now = NOW) =>
+      prisma.$transaction((tx) => refreshStartedInteractions(tx, now));
+
+    it("counts something logged ahead once its time has come", async () => {
+      // A quick add at nine in the morning, stored as that day's noon.
+      const contact = await makeContact(30);
+      const before = new Date("2026-10-01T02:00:00.000Z");
+      const noon = new Date("2026-12-08T17:00:00.000Z");
+      const nine = new Date("2026-12-08T14:00:00.000Z");
+      await log([contact.id], before);
+      await log([contact.id], noon);
+      await recompute([contact.id], nine);
+
+      // Not before its time.
+      expect(await refresh(nine)).toBe(0);
+      expect((await read(contact.id)).lastInteractionAt).toEqual(before);
+
+      expect(await refresh(noon)).toBe(1);
+      const after = await read(contact.id);
+      expect(after.lastInteractionAt).toEqual(noon);
+      expect(after.nextTouchAt?.getTime()).toBe(noon.getTime() + 30 * 86_400_000);
+      expect(await refresh(noon)).toBe(0);
+    });
+
+    it("counts it for somebody with nothing logged before", async () => {
+      const contact = await makeContact(30);
+      const when = new Date("2026-12-08T17:00:00.000Z");
+      await log([contact.id], when);
+      await recompute([contact.id], new Date("2026-12-08T14:00:00.000Z"));
+      expect((await read(contact.id)).lastInteractionAt).toBeNull();
+
+      expect(await refresh()).toBe(1);
+      expect((await read(contact.id)).lastInteractionAt).toEqual(when);
+    });
+
+    it("leaves a backdated log and a trip under way alone", async () => {
+      const contact = await makeContact(30);
+      await log([contact.id], new Date("2026-12-07T02:00:00.000Z"), "2026-12-14");
+      await log([contact.id], new Date("2026-03-01T02:00:00.000Z"));
+      await recompute([contact.id]);
+      const before = await read(contact.id);
+
+      expect(await refresh()).toBe(0);
+      expect(await read(contact.id)).toEqual(before);
+    });
   });
 
   describe("refreshStartedSpans", () => {
