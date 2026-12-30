@@ -177,6 +177,9 @@ test("undo on Today gives the note back on the person's own page too", async ({ 
   await next.getByRole("button", { name: "Log now" }).click();
   const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Logged." });
   await expect(toast).toBeVisible();
+  // The toast comes up before the card moves on, and React reuses the card's
+  // link for the next person: a click in between opens the wrong page.
+  await expect(page.getByRole("heading", { level: 3, name, exact: true })).toHaveCount(0);
 
   // Through the app, not a reload, which would take the toast with it.
   await page.locator(`a[href="${href}"]:visible`).first().click();
