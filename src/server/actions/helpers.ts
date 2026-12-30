@@ -1,5 +1,7 @@
 import "server-only";
+import type { TaxonomyKind } from "@prisma/client";
 import { z } from "zod";
+import { prisma } from "@/server/db/client";
 import { getUserContext } from "@/server/user/context";
 import {
   formatLocalDateTime,
@@ -174,3 +176,31 @@ export function plainDate(form: FormData, key: string): Date | undefined {
   return parsed ? plainDateToDb(parsed) : undefined;
 }
 
+/**
+ * Read a taxonomy term id out of a form, refusing one that is not this
+ * account's — or is the right id under the wrong kind.
+ *
+ * Every action here is a public POST endpoint, so an unchecked id goes to the
+ * database as-is and renders the row with a label that was never theirs to use.
+ * `updateInteraction` was found with exactly this hole; `planFields` was
+ * written without it. Empty means no term, which is not an error; an id that
+ * does not resolve is, rather than a silent drop, because it is either
+ * somebody else's row or a stale form and both deserve to be said out loud.
+ */
+export async function termFromForm(
+  ownerId: string,
+  form: FormData,
+  key: string,
+  kind: TaxonomyKind,
+): Promise<{ ok: true; id: string | null } | { ok: false }> {
+  const id = str(form, key);
+  if (!id) return { ok: true, id: null };
+
+  const term = await prisma.taxonomyTerm.findFirst({
+    where: { id, ownerId, kind },
+    select: { id: true },
+  });
+  return term ? { ok: true, id } : { ok: false };
+}
+
+export const UNKNOWN_TERM = "That type isn't one of yours.";

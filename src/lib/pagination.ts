@@ -40,17 +40,24 @@ export interface PageInfo extends PageWindow {
 }
 
 /**
+ * Past any list this app will hold, and small enough that the offset it turns
+ * into still fits the database's integer. A longer number in the address was
+ * passed on as it came, and the query refused it with an error page.
+ */
+const LAST_PAGE_ASKED_FOR = 1_000_000;
+
+/**
  * The page a `?page=` value asks for, before the total is known.
  *
- * Clamped at the bottom only — the upper bound needs a count, which the caller
- * does not have yet. `describePage` clamps the top once it does.
+ * The real upper bound needs a count, which the caller does not have yet.
+ * `describePage` clamps the top once it does.
  */
 export function parsePage(raw: string | string[] | undefined): number {
   const value = Array.isArray(raw) ? raw[0] : raw;
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return 1;
   const page = Math.trunc(parsed);
-  return page < 1 ? 1 : page;
+  return Math.min(Math.max(page, 1), LAST_PAGE_ASKED_FOR);
 }
 
 /** What to hand Prisma for a given page. */

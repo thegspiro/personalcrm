@@ -6,7 +6,10 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/client";
 import { createLogger } from "@/server/log";
 import { recomputeContactActivity } from "@/server/services/contact-activity";
-import { sweepOrphanedAssociates } from "@/server/services/associates";
+import {
+  sweepOrphanedAssociates,
+  sweepWithheldInteractionNotes,
+} from "@/server/services/associates";
 import { removeMemberlessRecipients } from "@/server/services/cards";
 import {
   customFieldFailure,
@@ -37,6 +40,8 @@ import {
   partialDate,
   str,
   strList,
+  termFromForm,
+  UNKNOWN_TERM,
 } from "./helpers";
 
 const log = createLogger("contacts");
@@ -174,6 +179,9 @@ export async function createContact(
   const birth = partialDate(form, "birthDate");
   const met = partialDate(form, "metOn");
   const cadenceDays = num(form, "cadenceDays");
+  const category = await termFromForm(ownerId, form, "categoryId", "CONTACT_CATEGORY");
+  const meetingSource = await termFromForm(ownerId, form, "meetingSourceId", "MEETING_SOURCE");
+  if (!category.ok || !meetingSource.ok) return fail(UNKNOWN_TERM);
 
   const avatar = form.get("avatar");
   let storedAvatar: Awaited<ReturnType<typeof storeAvatar>> | null = null;
@@ -204,7 +212,7 @@ export async function createContact(
           lastName: parsed.data.lastName ?? null,
           nickname: str(form, "nickname") ?? null,
           pronouns: str(form, "pronouns") ?? null,
-          categoryId: str(form, "categoryId") ?? null,
+          categoryId: category.id,
           occupation: str(form, "occupation") ?? null,
           employer: str(form, "employer") ?? null,
           city: parsed.data.city ?? null,
@@ -213,7 +221,7 @@ export async function createContact(
           summary: str(form, "summary") ?? null,
           howWeMet: str(form, "howWeMet") ?? null,
           whereWeMet: parsed.data.whereWeMet ?? null,
-          meetingSourceId: str(form, "meetingSourceId") ?? null,
+          meetingSourceId: meetingSource.id,
           birthDate: birth?.date ?? null,
           birthDatePrecision: birth?.precision ?? "DAY",
           metOn: met?.date ?? null,
@@ -276,6 +284,9 @@ export async function updateContact(form: FormData): Promise<ActionResult> {
   const birth = partialDate(form, "birthDate");
   const met = partialDate(form, "metOn");
   const cadenceDays = num(form, "cadenceDays");
+  const category = await termFromForm(ownerId, form, "categoryId", "CONTACT_CATEGORY");
+  const meetingSource = await termFromForm(ownerId, form, "meetingSourceId", "MEETING_SOURCE");
+  if (!category.ok || !meetingSource.ok) return fail(UNKNOWN_TERM);
 
   const avatar = form.get("avatar");
   const removeAvatar = bool(form, "removeAvatar");
@@ -303,7 +314,7 @@ export async function updateContact(form: FormData): Promise<ActionResult> {
           lastName: parsed.data.lastName ?? null,
           nickname: str(form, "nickname") ?? null,
           pronouns: str(form, "pronouns") ?? null,
-          categoryId: str(form, "categoryId") ?? null,
+          categoryId: category.id,
           occupation: str(form, "occupation") ?? null,
           employer: str(form, "employer") ?? null,
           city: parsed.data.city ?? null,
@@ -312,7 +323,7 @@ export async function updateContact(form: FormData): Promise<ActionResult> {
           summary: str(form, "summary") ?? null,
           howWeMet: str(form, "howWeMet") ?? null,
           whereWeMet: parsed.data.whereWeMet ?? null,
-          meetingSourceId: str(form, "meetingSourceId") ?? null,
+          meetingSourceId: meetingSource.id,
           birthDate: birth?.date ?? null,
           birthDatePrecision: birth?.precision ?? "DAY",
           metOn: met?.date ?? null,
@@ -382,24 +393,43 @@ export async function updateContactBirthday(
   return ok();
 }
 
+/**
+ * What `patchContact` may write, checked at runtime and not only by the type.
+ *
+ * The argument of a server action comes from the network, where TypeScript has
+ * no say. Handed to Prisma as it arrived, it could set any column on the row:
+ * the private marker, or `lastInteractionAt`, which only
+ * `recomputeContactActivity` may write. An unknown key refuses the whole edit
+ * rather than being dropped, so a caller finds out.
+ *
+ * `isRomantic` is not here on purpose: that flag goes through `markAsRomantic`
+ * and `convertToFriend`, which ask the lock first.
+ */
+const contactPatchSchema = z
+  .object({
+    cadenceDays: z.number().int().positive().nullable(),
+    isFavorite: z.boolean(),
+    isArchived: z.boolean(),
+    summary: z.string().nullable(),
+  })
+  .partial()
+  .strict();
+
 /** Small field-level edits from the contact page, without a full form. */
 export async function patchContact(
   id: string,
-  patch: {
-    cadenceDays?: number | null;
-    isFavorite?: boolean;
-    isArchived?: boolean;
-    isRomantic?: boolean;
-    summary?: string | null;
-  },
+  patch: z.input<typeof contactPatchSchema>,
 ): Promise<ActionResult> {
   const { ownerId } = await owner();
+  const parsed = contactPatchSchema.safeParse(patch);
+  if (typeof id !== "string" || !parsed.success)
+    return fail("That could not be read. Try again.");
   if (!(await assertOwnedContact(ownerId, id)))
     return fail("Contact not found.");
 
   await prisma.$transaction(async (tx) => {
-    await tx.contact.update({ where: { id }, data: patch });
-    if (patch.cadenceDays !== undefined) {
+    await tx.contact.update({ where: { id }, data: parsed.data });
+    if (parsed.data.cadenceDays !== undefined) {
       await recomputeContactActivity(tx, [id]);
     }
   });
@@ -511,23 +541,31 @@ export async function deleteContact(id: string): Promise<ActionResult> {
   if (!contact) return fail("Contact not found.");
 
   await prisma.$transaction(async (tx) => {
+    // What was logged about this person and nobody else goes with them. Only
+    // the participant row cascades, so left alone the interaction stayed on the
+    // timeline naming no one, and one hidden by the lock because the person was
+    // private stopped being hidden the moment they were gone. A dinner somebody
+    // else was at, or one that mentions somebody else, is theirs too and stays.
+    const interactions = await tx.interaction.findMany({
+      where: {
+        ownerId,
+        participants: { some: { contactId: id }, every: { contactId: id } },
+        mentions: { every: { contactId: id } },
+      },
+      select: { id: true },
+    });
+    const interactionIds = interactions.map((row) => row.id);
+    const dates = await tx.dateEntry.findMany({
+      where: { ownerId, contactId: id },
+      select: { id: true },
+    });
     // Custom field values key off a plain entityId with no foreign key, so
-    // nothing cascades them away. The contact's interactions and dates go with
-    // it, so their values have to be swept in the same breath.
-    const [interactions, dates] = await Promise.all([
-      tx.interaction.findMany({
-        where: { ownerId, participants: { some: { contactId: id } } },
-        select: { id: true },
-      }),
-      tx.dateEntry.findMany({
-        where: { ownerId, contactId: id },
-        select: { id: true },
-      }),
-    ]);
+    // nothing cascades them away. Only the rows that are going are swept: a
+    // shared evening keeps what was filled in about it.
     await deleteCustomFieldValues(tx, ownerId, [
       { entity: "CONTACT", entityIds: [id] },
       { entity: "ROMANTIC", entityIds: [id] },
-      { entity: "INTERACTION", entityIds: interactions.map((row) => row.id) },
+      { entity: "INTERACTION", entityIds: interactionIds },
       { entity: "DATE_ENTRY", entityIds: dates.map((row) => row.id) },
     ]);
     // Before the contact, while its links still exist to say which associates
@@ -541,6 +579,10 @@ export async function deleteContact(id: string): Promise<ActionResult> {
       where: { ownerId, contactId: id },
       select: { recipientId: true },
     });
+    // A note heard in a conversation the lock would withhold has to go before
+    // the conversation does, as `deleteInteraction` has it.
+    await sweepWithheldInteractionNotes(tx, ownerId, interactionIds);
+    await tx.interaction.deleteMany({ where: { ownerId, id: { in: interactionIds } } });
     await tx.contact.delete({ where: { id } });
     await removeMemberlessRecipients(
       tx,

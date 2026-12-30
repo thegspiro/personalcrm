@@ -1,6 +1,6 @@
 import "server-only";
-import type { Prisma } from "@prisma/client";
-import { recomputeContactActivity } from "./contact-activity";
+import type { AllergyStatus, Prisma } from "@prisma/client";
+import { recomputeContactActivity, resequenceDateEntries } from "./contact-activity";
 import { orderedPair } from "@/lib/duplicates";
 import { moveAssociateLinks } from "./associates";
 
@@ -123,7 +123,14 @@ export async function mergeContacts(
   // fold a private person into a public one without ever showing you either.
   const pair = await tx.contact.findMany({
     where: { AND: [{ ownerId, id: { in: [winnerId, loserId] } }, where] },
-    select: { id: true, isPrivate: true, avatarPath: true },
+    select: {
+      id: true,
+      isPrivate: true,
+      avatarPath: true,
+      isRomantic: true,
+      allergyStatus: true,
+      snoozedUntil: true,
+    },
   });
   if (pair.length !== 2) return { ok: false, refusal: "not-found" };
 
@@ -140,6 +147,19 @@ export async function mergeContacts(
   });
   if (profiles.length === 2) return { ok: false, refusal: "both-romantic" };
 
+  // One primary per person. The survivor's own stands; the loser's is only the
+  // one to use when the survivor never had one.
+  const primary = await tx.contactMethod.findFirst({
+    where: { contactId: winnerId, isPrimary: true },
+    select: { id: true },
+  });
+  if (primary) {
+    await tx.contactMethod.updateMany({
+      where: { contactId: loserId, isPrimary: true },
+      data: { isPrimary: false },
+    });
+  }
+
   await moveSimple(tx, winnerId, loserId);
   await moveTags(tx, winnerId, loserId);
   await moveRelationships(tx, ownerId, winnerId, loserId);
@@ -152,10 +172,21 @@ export async function mergeContacts(
   await moveDismissals(tx, ownerId, winnerId, loserId);
   await moveCustomFieldValues(tx, ownerId, winnerId, loserId);
 
+  const allergies = await tx.dietaryNeed.count({
+    where: { contactId: winnerId, kind: "ALLERGY" },
+  });
+
   await tx.contact.update({
     where: { id: winnerId },
     data: {
       ...input.fields,
+      // These three describe rows that have just moved, and the review screen
+      // does not ask about them, so they follow the rows. Left as they were, the
+      // survivor said "no known allergies" above the allergy it had just gained,
+      // and held a dating profile no dating page would show.
+      isRomantic: winner.isRomantic || loser.isRomantic,
+      allergyStatus: mergedAllergyStatus(allergies, winner.allergyStatus, loser.allergyStatus),
+      snoozedUntil: winner.snoozedUntil ?? loser.snoozedUntil,
       // Never a choice. Folding a private person into a public record would
       // publish everything they carried; the safe direction is the only one.
       isPrivate: winner.isPrivate || loser.isPrivate,
@@ -167,6 +198,7 @@ export async function mergeContacts(
   // Invariant 1: never assigned, always recomputed from the full history —
   // which is now the history of both.
   await recomputeContactActivity(tx, [winnerId]);
+  await resequenceDateEntries(tx, winnerId);
 
   return {
     ok: true,
@@ -177,6 +209,16 @@ export async function mergeContacts(
         ? loser.avatarPath
         : null,
   };
+}
+
+/** A recorded allergy always wins; otherwise an answer beats no answer. */
+function mergedAllergyStatus(
+  recorded: number,
+  winner: AllergyStatus,
+  loser: AllergyStatus,
+): AllergyStatus {
+  if (recorded > 0 || winner === "KNOWN" || loser === "KNOWN") return "KNOWN";
+  return winner === "UNKNOWN" ? loser : winner;
 }
 
 async function moveSimple(tx: Tx, winnerId: string, loserId: string): Promise<void> {
