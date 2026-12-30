@@ -84,6 +84,23 @@ function handleHref(host: string, value: string): string | null {
 }
 
 /**
+ * The number a "Call" button should dial, or null when there is none.
+ *
+ * Takes the methods in the order the profile shows them, primary first. A fax
+ * number dials perfectly well and is never who you meant to call.
+ */
+export function callHref(
+  methods: ReadonlyArray<{ value: string; slug: string | null }>,
+): string | null {
+  for (const method of methods) {
+    if (method.slug === "fax") continue;
+    const link = methodLink(method.slug, method.value);
+    if (link.kind === "tel" && link.href) return link.href;
+  }
+  return null;
+}
+
+/**
  * The link to offer for a stored method, given the slug it is filed under.
  *
  * `slug` is null when the method has no type, or its type was deleted.
