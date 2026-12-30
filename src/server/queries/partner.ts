@@ -5,6 +5,7 @@ import {
   comparePlainDates,
   diffPlainDays,
   plainDateFromDb,
+  plainDateToDb,
   todayInTz,
   type PlainDate,
 } from "@/lib/dates";
@@ -14,7 +15,6 @@ import { happeningSpan } from "@/lib/happenings";
 import { ideasForPartner } from "@/lib/partner";
 import { getUpcomingDates } from "./dashboard";
 import { listContactHappenings } from "./happenings";
-import { listPlans } from "./plans";
 
 /**
  * Everything the partner card shows, gathered from what the app already keeps:
@@ -55,6 +55,7 @@ export interface PartnerOverview {
   }>;
   /** Asked for on the card until there is one to be reminded of. */
   hasAnniversary: boolean;
+  /** Null when that date type is switched off or deleted in Settings. */
   anniversaryTypeId: string | null;
   plans: Array<{
     id: string;
@@ -108,7 +109,7 @@ export async function getPartnerOverview(
     status: "OPEN" as const,
     ...viaContactPrivacyWhere(scope),
   };
-  const [dates, anniversaries, anniversaryType, plans, happenings, ideas, ideaTotal] =
+  const [dates, anniversaries, anniversaryType, plans, openIdeas, happenings, ideas, ideaTotal] =
     await Promise.all([
       getUpcomingDates(ownerId, timezone, DATE_WINDOW_DAYS, DATES_SHOWN, contactId),
       prisma.importantDate.count({
@@ -123,7 +124,30 @@ export async function getPartnerOverview(
         where: { ownerId, kind: "DATE_TYPE", slug: "anniversary", isActive: true },
         select: { id: true },
       }),
-      listPlans(ownerId, { contactId }),
+      // Read apart from the ideas, never as one capped list: open ideas sort
+      // first, so a long enough backlog would push every arranged plan off it.
+      prisma.plan.findMany({
+        where: {
+          ownerId,
+          contactId,
+          status: "PLANNED",
+          plannedFor: { gte: plainDateToDb(today) },
+        },
+        select: {
+          id: true,
+          title: true,
+          location: true,
+          plannedFor: true,
+          plannedStartMinute: true,
+        },
+        orderBy: [{ plannedFor: "asc" }, { plannedStartMinute: "asc" }, { id: "asc" }],
+        take: PLANS_SHOWN,
+      }),
+      prisma.plan.findMany({
+        where: { ownerId, status: "OPEN", OR: [{ contactId }, { contactId: null }] },
+        select: { id: true, title: true, location: true, contactId: true },
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      }),
       listContactHappenings(ownerId, contactId, timezone),
       prisma.idea.findMany({
         where: ideaWhere,
@@ -134,27 +158,12 @@ export async function getPartnerOverview(
       prisma.idea.count({ where: ideaWhere }),
     ]);
 
-  const arranged = plans
-    .flatMap((plan) => {
-      if (plan.status !== "PLANNED" || plan.contactId !== contactId || !plan.plannedFor) return [];
-      const plannedFor = plainDateFromDb(plan.plannedFor);
-      const daysAway = diffPlainDays(today, plannedFor);
-      if (daysAway < 0) return [];
-      return [{
-        id: plan.id,
-        title: plan.title,
-        location: plan.location,
-        plannedFor,
-        plannedStartMinute: plan.plannedStartMinute,
-        daysAway,
-      }];
-    })
-    .sort((a, b) => a.daysAway - b.daysAway);
-
-  const outings = ideasForPartner(
-    plans.filter((plan) => plan.status === "OPEN"),
-    contactId,
-  );
+  const arranged = plans.flatMap((plan) => {
+    if (!plan.plannedFor) return [];
+    const plannedFor = plainDateFromDb(plan.plannedFor);
+    return [{ ...plan, plannedFor, daysAway: diffPlainDays(today, plannedFor) }];
+  });
+  const outings = ideasForPartner(openIdeas, contactId);
 
   const describe = (row: (typeof happenings)[number]) => ({
     id: row.id,
@@ -178,7 +187,7 @@ export async function getPartnerOverview(
     })),
     hasAnniversary: anniversaries > 0,
     anniversaryTypeId: anniversaryType?.id ?? null,
-    plans: arranged.slice(0, PLANS_SHOWN),
+    plans: arranged,
     outings: outings.slice(0, OUTINGS_SHOWN).map((plan) => ({
       id: plan.id,
       title: plan.title,

@@ -139,6 +139,32 @@ describe.skipIf(!hasTestDatabase)("a partner", () => {
     expect(await getPartnerOverview(ownerId, TZ, alex.id)).toBeNull();
   });
 
+  it("still shows what is arranged behind a long list of saved ideas", async () => {
+    const sam = await person({ isPartner: true });
+    await prisma.plan.create({
+      data: { ownerId, contactId: sam.id, title: "Dinner", status: "PLANNED", plannedFor: day("2026-09-03") },
+    });
+    await prisma.plan.createMany({
+      data: Array.from({ length: 205 }, (_, i) => ({ ownerId, contactId: null, title: `Idea ${i}` })),
+    });
+    const card = await getPartnerOverview(ownerId, TZ, sam.id);
+    expect(card?.plans).toMatchObject([{ title: "Dinner", daysAway: 0 }]);
+    expect(card?.outingTotal).toBe(205);
+  });
+
+  it("offers no anniversary type once that type is switched off", async () => {
+    const sam = await person({ isPartner: true });
+    expect((await getPartnerOverview(ownerId, TZ, sam.id))?.anniversaryTypeId).not.toBeNull();
+    await prisma.taxonomyTerm.updateMany({
+      where: { ownerId, kind: "DATE_TYPE", slug: "anniversary" },
+      data: { isActive: false },
+    });
+    expect(await getPartnerOverview(ownerId, TZ, sam.id)).toMatchObject({
+      hasAnniversary: false,
+      anniversaryTypeId: null,
+    });
+  });
+
   it("is absent from the card and the digest while the lock hides them", async () => {
     const sam = await person({ isPartner: true, isPrivate: true });
     await prisma.happening.create({

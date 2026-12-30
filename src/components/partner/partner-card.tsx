@@ -146,7 +146,18 @@ export function PartnerCard({
               ))}
             </ul>
           )}
-          {partner.hasAnniversary ? null : (
+          {partner.hasAnniversary ? null : partner.anniversaryTypeId === null ? (
+            // Saved without its type, the date could not be told apart from any
+            // other, and this would go on asking for one that is already there.
+            <Quiet>
+              To add your anniversary here, first turn the Anniversary date type back on, or restore
+              it, in{" "}
+              <Link href="/settings" className="underline underline-offset-2">
+                Settings
+              </Link>
+              .
+            </Quiet>
+          ) : (
             <>
               <PanelButton open={open === "anniversary"} onClick={() => toggle("anniversary")}>
                 <Plus />
@@ -159,7 +170,7 @@ export function PartnerCard({
                     className="grid gap-2.5"
                   >
                     <input type="hidden" name="contactId" value={partner.id} />
-                    <input type="hidden" name="typeId" value={partner.anniversaryTypeId ?? ""} />
+                    <input type="hidden" name="typeId" value={partner.anniversaryTypeId} />
                     <input type="hidden" name="recurrence" value="ANNUAL" />
                     <input type="hidden" name="reminderMode" value="default" />
                     <Field label="What is it?" htmlFor={`${id}-anniversary-label`}>
