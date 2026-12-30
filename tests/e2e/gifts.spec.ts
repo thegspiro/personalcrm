@@ -42,7 +42,7 @@ test("a gift is added, bought and given from the Gifts page, and a slip can be u
   // The newest toast is the one whose Undo belongs to the last tap.
   await page
     .locator("[data-sonner-toast]")
-    .filter({ hasText: `Given: ${gift}` })
+    .filter({ hasText: "Marked given" })
     .getByRole("button", { name: "Undo" })
     .click();
   await expect(ready.getByText(gift)).toBeVisible();

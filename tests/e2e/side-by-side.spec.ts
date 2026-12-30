@@ -156,7 +156,7 @@ test("Today puts someone due in front of you and moves on once logged", async ({
   const first = (await heading.textContent())!;
   await next.getByLabel("Quick note").fill("Said hello from Today");
   await next.getByRole("button", { name: "Log now" }).click();
-  await expect(page.getByText(/^Logged for /)).toBeVisible();
+  await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Logged." })).toBeVisible();
   await expect(page.getByRole("heading", { level: 3, name: first, exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Undo" }).click();

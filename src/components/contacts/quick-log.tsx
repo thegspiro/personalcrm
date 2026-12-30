@@ -84,7 +84,9 @@ export function QuickLog({
       }
       const entry = { id: result.data.id, draft };
       if (replacedWhenLogged) {
-        toast.success(`Logged for ${firstName}.`, {
+        // No name in it: a toast is drawn outside the pages the privacy lock
+        // clears, so a private person's would stay up after locking.
+        toast.success("Logged.", {
           duration: 10_000,
           action: { label: "Undo", onClick: () => void undoFromToast(entry) },
         });
