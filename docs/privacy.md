@@ -1022,13 +1022,15 @@ excluded" is easy to over-read:
   is a rule rather than a side effect: `buildCalendarFeed` asks
   `getCalendarEntries` for subscribable interactions only, which adds
   `dateEntry: { is: null }` to the query. A weekend away logged as a date is
-  never fetched for the feed, whoever it was with. The same option requires
-  somebody to still be on the interaction, because deleting a contact cascades
-  their date log entry away and leaves the interaction behind with nobody on
-  it and nothing to say it was a date. What that cannot cover: a date that
-  also had a second person added to it from the timeline keeps that person
-  after the first is deleted, and from then on is an ordinary interaction with
-  them — in the feed as on every other page.
+  never fetched for the feed, whoever it was with. Deleting a contact cascades
+  their date log entry away and leaves the interaction behind, so the same
+  option also requires `Interaction.wasDate` to be false: that is set when a
+  date is logged and stays when the entry goes, even if a second person was
+  added to the date and is still on it. It requires somebody to still be on the
+  interaction as well, which covers a contact deleted before `wasDate` existed.
+  What neither can cover: a contact deleted before then, from a date that had a
+  second person on it. Nothing recorded that it was a date, so it is an
+  ordinary interaction with that person, in the feed as on every other page.
 - **A plan or follow-up attached to a *romantic* contact does reach it**, named
   and with that person's name on it, exactly as it appears on the calendar page.
   Plans are deliberately not behind the lock, and a romantic contact is not a

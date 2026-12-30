@@ -520,6 +520,7 @@ Something you did with someone. Multi-participant by design.
 | `typeId` | `cuid?` | → `INTERACTION_TYPE`, `SET NULL` |
 | `occurredAt` | `datetime` | Backdating is a first-class case |
 | `endsOn` | `date?` | The last day of an interaction that ran past the day it started — a trip, a weekend away. A calendar day in the account's timezone, always later than the day `occurredAt` falls on and at most 366 days after it; an end on the start day is stored as null. Null on every interaction that is a single moment, which is all of them logged before the column existed |
+| `wasDate` | `bool` | Logged as a date. Set with the `DateEntry` and never cleared, because deleting the contact cascades the entry away and leaves this row. Keeps the date out of the calendar subscription; nothing else reads it |
 | `durationMinutes` | `int?` | |
 | `title` | `varchar(191)?` | |
 | `notes` | `text?` | |

@@ -9,6 +9,23 @@ vi.mock("@/server/db/client", async () => {
   return { prisma: client };
 });
 
+const session = vi.hoisted(() => ({ ownerId: "" }));
+vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("@/server/user/context", () => ({
+  getUserContext: async () => ({
+    user: { id: session.ownerId },
+    prefs: {},
+    timezone: "America/New_York",
+  }),
+}));
+vi.mock("@/server/privacy/lock", () => ({
+  getPrivacyState: async () => ({ enabled: false, unlocked: true }),
+  recordProtectedReadActivity: async () => {},
+  requireUnlocked: async () => ({ ok: true }),
+}));
+
+const { createDateEntry } = await import("@/server/actions/dating");
+const { deleteContact } = await import("@/server/actions/contacts");
 const { buildCalendarFeed } = await import("@/server/queries/calendar-feed");
 const { getFeedStatus, hashFeedToken, issueFeedToken, resolveFeed, revokeFeed } = await import(
   "@/server/services/calendar-feed"
@@ -46,6 +63,7 @@ describe.skipIf(!hasTestDatabase)("calendar subscription feed", () => {
     await reset();
     const user = await createTestUser();
     ownerId = user.id;
+    session.ownerId = ownerId;
     await prisma.userPreference.create({ data: { userId: ownerId, timezone: TZ } });
   });
   afterAll(() => prisma.$disconnect());
@@ -197,6 +215,30 @@ describe.skipIf(!hasTestDatabase)("calendar subscription feed", () => {
       expect(await prisma.interaction.count({ where: { id: interaction.id } })).toBe(1);
 
       expect(await feedFor()).not.toContain("Weekend at the coast");
+    });
+
+    it("does not start carrying a date that somebody else was on too", async () => {
+      // The second person keeps the interaction looking ordinary once the
+      // first is deleted, so only `wasDate` still says what it was. Logged and
+      // deleted through the real actions, since setting the mark is their job.
+      const person = await contact({ isRomantic: true });
+      const friend = await contact({ firstName: "Sam" });
+      const form = new FormData();
+      form.set("contactId", person.id);
+      form.set("occurredAt", "2026-09-18T19:00");
+      form.set("endsOn", "2026-09-20");
+      form.set("venue", "Coast");
+      expect(await createDateEntry(form)).toMatchObject({ ok: true });
+      const { id } = await prisma.interaction.findFirstOrThrow({ where: { ownerId } });
+      await prisma.interactionParticipant.create({
+        data: { interactionId: id, ownerId, contactId: friend.id },
+      });
+
+      expect(await deleteContact(person.id)).toMatchObject({ ok: true });
+      expect(await prisma.dateEntry.count()).toBe(0);
+      expect(await prisma.interactionParticipant.count({ where: { interactionId: id } })).toBe(1);
+
+      expect(await feedFor()).not.toContain("Coast");
     });
 
     it("does carry a plan naming a romantic contact, as the page does", async () => {

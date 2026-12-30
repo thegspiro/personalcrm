@@ -136,12 +136,16 @@ export interface CalendarEntryOptions {
    * nobody present — so the row is never fetched, rather than fetched and
    * dropped. The page does not set this: it draws every interaction.
    *
+   * Deleting a contact cascades their date log entry away while the
+   * interaction beneath it survives, so the entry alone is not enough:
+   * `wasDate` stays on the interaction and still says what it was, including
+   * when somebody else was there too. Without it, deleting someone you were
+   * seeing would have published the weekend away.
+   *
    * It also requires somebody to still be on the interaction. Every one is
-   * saved with at least one person, so one with nobody is what deleting a
-   * contact leaves behind — and deleting a contact cascades their date log
-   * entry away while the interaction beneath it survives, at which point
-   * nothing on the row says it was ever a date. Without this, deleting
-   * someone you were seeing would have published the weekend away.
+   * saved with at least one person, so one with nobody is what a deletion
+   * leaves behind, and for a deletion older than `wasDate` that is the only
+   * sign left.
    */
   subscribableInteractionsOnly?: boolean;
 }
@@ -320,6 +324,7 @@ export async function getCalendarEntries(
             ? {
                 endsOn: { not: null },
                 dateEntry: { is: null },
+                wasDate: false,
                 // Inside an AND, not beside the others: the privacy fragment
                 // spread below has a `participants` key of its own, and a
                 // second one at this level would silently replace it.
