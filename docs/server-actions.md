@@ -97,7 +97,11 @@ and explicitly exclude the current token hash.
 ### Contacts — `actions/contacts.ts`
 
 `createContact`, `updateContact`, `updateContactBirthday`, `patchContact`,
-`snoozeContact`, `deleteContact`, `setContactArchived`.
+`snoozeContact`, `deleteContact`, `setContactArchived`, `searchPeople`.
+
+`searchPeople` reads only. It is the People page's search, offered in the list
+beside a person: same fields, same privacy filter, input cut at 100 characters
+and at most 30 rows back, with the uncapped total beside them.
 
 `deleteContact` sweeps the contact's `CustomFieldValue` rows explicitly —
 `entityId` is not a foreign key, so nothing cascades. In the same transaction it

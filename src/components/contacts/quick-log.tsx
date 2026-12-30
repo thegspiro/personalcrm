@@ -40,13 +40,20 @@ export function QuickLog({
   contactId,
   firstName,
   types,
-  nextUp,
+  nextUp = null,
+  replacedWhenLogged = false,
 }: {
   contactId: string;
   firstName: string;
   types: TermOption[];
   /** The next person who is due, so finishing one leads to the next. */
-  nextUp: { id: string; firstName: string; lastName: string | null; nickname: string | null } | null;
+  nextUp?: { id: string; firstName: string; lastName: string | null; nickname: string | null } | null;
+  /**
+   * On Today, logging somebody replaces them with the next person due, and
+   * this box goes with them. The confirmation and its undo then have to live
+   * somewhere that outlasts it.
+   */
+  replacedWhenLogged?: boolean;
 }) {
   const router = useRouter();
   const [draft, setDraft] = React.useState<Draft>(() => drafts.get(contactId) ?? EMPTY);
@@ -75,7 +82,15 @@ export function QuickLog({
         toast.error(result.error ?? "Could not log that.");
         return;
       }
-      setLogged({ id: result.data.id, draft });
+      const entry = { id: result.data.id, draft };
+      if (replacedWhenLogged) {
+        toast.success(`Logged for ${firstName}.`, {
+          duration: 10_000,
+          action: { label: "Undo", onClick: () => void undoFromToast(entry) },
+        });
+      } else {
+        setLogged(entry);
+      }
       update(EMPTY);
       router.refresh();
     } catch {
@@ -83,6 +98,21 @@ export function QuickLog({
       toast.error("Could not reach the server. Your note is still here.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function undoFromToast(entry: { id: string; draft: Draft }) {
+    try {
+      const result = await deleteInteraction(entry.id);
+      if (!result.ok) {
+        toast.error(result.error ?? "Could not undo that.");
+        return;
+      }
+      // Read when this person's box comes back; a newer draft wins.
+      if (!drafts.has(contactId)) drafts.set(contactId, entry.draft);
+      router.refresh();
+    } catch {
+      toast.error("Could not reach the server. It is still logged.");
     }
   }
 

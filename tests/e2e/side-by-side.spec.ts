@@ -119,3 +119,62 @@ test("the controls you use mid-conversation are thumb-sized on a phone", async (
   await expect(box.getByText("Logged.")).toBeVisible();
   expect(await height("Undo")).toBeGreaterThanOrEqual(44);
 });
+
+test("search in the list finds someone by what you wrote about them", async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 1280, "phones search on the People page");
+  await ensureSignedIn(page);
+  const project = test.info().project.name;
+  const name = `Searched ${project} ${STAMP}`;
+  const word = `sourdough${STAMP.replace(/[^a-z0-9]/gi, "")}`;
+  const url = await createContact(page, name);
+  const facts = page.locator("section").filter({ hasText: "Things to know" }).first();
+  await facts.getByRole("button", { name: /Add/ }).click();
+  await facts.getByLabel("What should you remember?").fill(`Bakes ${word}`);
+  await facts.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(facts.getByText(`Bakes ${word}`)).toBeVisible();
+
+  await page.goto("/");
+  const pane = page.getByRole("navigation", { name: "Switch person" });
+  await pane.getByLabel("Find in list").fill(word);
+  await expect(pane.getByText("1 match", { exact: true })).toBeVisible();
+  await pane.getByRole("link", { name }).click();
+  await expect(page).toHaveURL(url);
+
+  await pane.getByLabel("Find in list").fill(`${word}nobody`);
+  await expect(pane.getByText("Nobody matches.")).toBeVisible();
+});
+
+test("Today puts someone due in front of you and moves on once logged", async ({ page }) => {
+  await ensureSignedIn(page);
+  await createOverdue(page, `Today ${test.info().project.name} ${STAMP}`);
+
+  await page.goto("/");
+  const next = page.getByRole("region", { name: "Next up" });
+  // Whoever is most overdue, which other specs' people may be. What matters is
+  // that logging them brings on somebody else, and undo brings them back.
+  const heading = next.getByRole("heading", { level: 3 });
+  const first = (await heading.textContent())!;
+  await next.getByLabel("Quick note").fill("Said hello from Today");
+  await next.getByRole("button", { name: "Log now" }).click();
+  await expect(page.getByText(/^Logged for /)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: first, exact: true })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(heading).toHaveText(first);
+  await expect(next.getByLabel("Quick note")).toHaveValue("Said hello from Today");
+});
+
+test("the menu is the same five places, and Lists reaches the rest", async ({ page }) => {
+  await ensureSignedIn(page);
+  await page.goto("/");
+  const menu = page.getByRole("navigation", { name: "Primary" });
+  for (const name of ["Today", "People", "Calendar", "Lists"]) {
+    await expect(menu.getByRole("link", { name, exact: true })).toBeVisible();
+  }
+  await menu.getByRole("link", { name: "Lists", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Lists", level: 2 })).toBeVisible();
+  const lists = page.getByRole("main");
+  for (const name of ["Follow-ups", "Timeline", "Gifts", "Cards", "Ideas", "Places", "Family", "Settings"]) {
+    await expect(lists.getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
+  }
+});

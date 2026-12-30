@@ -1,7 +1,19 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createContact, ensureSignedIn } from "./helpers";
 
 const STAMP = `${process.env.E2E_RUN_ID ?? "local"}-${Date.now().toString(36)}`;
+
+/**
+ * Where Today sends you for everyone due: the widget on a phone, and on a wide
+ * screen the list that takes its place.
+ */
+function reachOutLink(page: Page) {
+  return (page.viewportSize()?.width ?? 0) >= 1280
+    ? page
+        .getByRole("navigation", { name: "Switch person" })
+        .getByRole("link", { name: "Open the full list" })
+    : page.getByTestId("widget-overdue").getByRole("link", { name: "See all" });
+}
 
 test("the follow-up hub connects cadence reminders and manual tasks", async ({
   page,
@@ -42,9 +54,7 @@ test("the follow-up hub connects cadence reminders and manual tasks", async ({
   await page.goto("/");
   // "Time to reach out" leads to the filtered People list; the hub is reached
   // from the tasks widget. Two headings, two destinations, one link each.
-  await expect(
-    page.getByTestId("widget-overdue").getByRole("link", { name: "See all" }),
-  ).toBeVisible();
+  await expect(reachOutLink(page)).toBeVisible();
   await page.getByRole("link", { name: "All follow-ups" }).click();
 
   await expect(
@@ -85,27 +95,20 @@ test("the follow-up hub connects cadence reminders and manual tasks", async ({
     .getByRole("checkbox", { name: "Toggle done" })
     .click();
 
-  // The same destination is present in the phone overflow navigation and the
-  // desktop sidebar; Playwright runs this spec in both responsive projects.
-  if (test.info().project.name === "mobile") {
-    await page
-      .getByRole("navigation", { name: "Primary" })
-      .getByRole("link", { name: "More" })
-      .click();
-    await page.getByRole("link", { name: "Follow-ups" }).click();
-  } else {
-    await page.getByRole("link", { name: "Follow-ups" }).click();
-  }
+  // One tap in from the menu, which is the same five places on a phone and a
+  // desktop; Playwright runs this spec in both.
+  await page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("link", { name: "Lists" })
+    .click();
+  await page.getByRole("link", { name: "Follow-ups" }).click();
   await expect(page.getByRole("heading", { name: "Follow-ups" })).toBeVisible();
 
   // "Time to reach out" leads to People filtered to who it was showing, not to
   // the whole list re-sorted. Asserted here rather than in contacts.spec.ts,
   // whose person is deliberately contacted again mid-suite.
   await page.goto("/");
-  await page
-    .getByTestId("widget-overdue")
-    .getByRole("link", { name: "See all" })
-    .click();
+  await reachOutLink(page).click();
   await expect(page).toHaveURL(/due=soon/);
   await expect(page.getByRole("link", { name: new RegExp(person) })).toBeVisible();
   await expect(page.getByRole("link", { name: new RegExp(noCadence) })).toHaveCount(0);

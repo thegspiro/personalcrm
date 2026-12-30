@@ -1,11 +1,12 @@
 import { getUserContext } from "@/server/user/context";
 import { normalizeDashboardLayout, WIDGET_REGISTRY, widgetSetting } from "@/lib/dashboard";
 import { prisma } from "@/server/db/client";
-import { listContactOptions } from "@/server/queries/contacts";
+import { getContact, getPeoplePane, listContactOptions } from "@/server/queries/contacts";
 import { listPlaceSuggestions } from "@/server/queries/locations";
 import { listTerms } from "@/server/taxonomy/queries";
 import { getDatingSummary } from "@/server/queries/dating";
 import { canSeeDating } from "@/server/privacy/filter";
+import { getPrivacyState } from "@/server/privacy/lock";
 import {
   getOpenIdeas,
   getOpenTasks,
@@ -33,7 +34,12 @@ import {
   UpcomingDatesWidget,
   UpcomingInteractionsWidget,
 } from "@/components/dashboard/widgets";
+import { NextPersonCard } from "@/components/dashboard/next-person";
+import { PeoplePane } from "@/components/contacts/people-pane";
+import { lastContactLabel } from "@/lib/cadence";
+import { callHref } from "@/lib/contact-methods";
 import { plainDateFromDb } from "@/lib/dates";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -63,6 +69,10 @@ export default async function HomePage() {
   const layout = normalizeDashboardLayout(layoutRow?.widgets).filter((entry) => entry.enabled);
   const enabled = new Set(layout.map((entry) => entry.id));
 
+  // The list, the next person and "Time to reach out" are one thing, so the one
+  // switch in settings covers all of it.
+  const showPeople = enabled.has("overdue");
+
   const settingFor = (id: string, key: string, fallback: number) => {
     const entry = layout.find((item) => item.id === id);
     return entry ? widgetSetting(entry, key, fallback) : fallback;
@@ -83,9 +93,10 @@ export default async function HomePage() {
     datingSummary,
     interactionFields,
     placeSuggestions,
+    pane,
   ] = await Promise.all([
-    enabled.has("quick-add") ? listContactOptions(user.id) : [],
-    enabled.has("quick-add") ? listTerms(user.id, "INTERACTION_TYPE") : [],
+    showPeople || enabled.has("quick-add") ? listContactOptions(user.id) : [],
+    showPeople || enabled.has("quick-add") ? listTerms(user.id, "INTERACTION_TYPE") : [],
     enabled.has("overdue")
       ? getOverdueContacts(user.id, timezone, settingFor("overdue", "limit", 8))
       : [],
@@ -116,7 +127,21 @@ export default async function HomePage() {
     enabled.has("quick-add")
       ? listPlaceSuggestions(user.id, timezone)
       : { items: [], truncated: false },
+    showPeople ? getPeoplePane(user.id, timezone) : null,
   ]);
+
+  // Read again through the profile's own query, so what is shown about them
+  // here is filtered exactly as it is there.
+  const nextDue = pane?.due[0] ?? null;
+  const nextPerson = nextDue ? await getContact(user.id, nextDue.id) : null;
+  // While the lock is closed the end of something under way is withheld, for
+  // the reason `lastContactLabel` gives.
+  const privacy = await getPrivacyState();
+  const nextLastContact = nextPerson
+    ? lastContactLabel(nextPerson.lastInteractionAt, timezone, new Date(), {
+        hideEnd: privacy.enabled && !privacy.unlocked,
+      })
+    : null;
 
   const mapInteractions = (rows: typeof recent) =>
     rows.map((row) => ({
@@ -174,21 +199,46 @@ export default async function HomePage() {
     stats: stats ? <StatsWidget stats={stats} /> : null,
   };
 
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      {cacheable ? <CacheThisPage /> : null}
+  const content = (
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
       <div>
         <h2 className="text-lg font-semibold tracking-tight">
           Hi {user.name.split(" ")[0]}
         </h2>
-        <p className="text-xs text-muted-foreground">
-          {overdue.length > 0
-            ? `${overdue.length} ${overdue.length === 1 ? "person" : "people"} due now or soon.`
-            : "You're on top of things."}
-        </p>
+        {pane ? <p className="text-xs text-muted-foreground">{dueSummary(pane)}</p> : null}
       </div>
 
       {needsSetupChecklist(checklist) ? <SetupChecklist {...checklist} /> : null}
+
+      {nextDue && nextPerson ? (
+        <NextPersonCard
+          person={{
+            id: nextPerson.id,
+            firstName: nextPerson.firstName,
+            lastName: nextPerson.lastName,
+            nickname: nextPerson.nickname,
+            avatarPath: nextPerson.avatarPath,
+          }}
+          due={nextDue.due}
+          lastSeen={
+            nextLastContact === null
+              ? "Nothing logged yet"
+              : nextLastContact.together
+                ? `Together ${nextLastContact.text}`
+                : `Last spoke ${nextLastContact.text}`
+          }
+          callHref={callHref(
+            nextPerson.methods.map((method) => ({
+              value: method.value,
+              slug: method.type?.slug ?? null,
+            })),
+          )}
+          ideas={nextPerson.ideas
+            .filter((idea) => idea.status === "OPEN")
+            .map((idea) => ({ id: idea.id, content: idea.content }))}
+          interactionTypes={interactionTypes}
+        />
+      ) : null}
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
         {layout.map((entry) => {
@@ -196,7 +246,14 @@ export default async function HomePage() {
           if (!node) return null;
           const definition = WIDGET_REGISTRY[entry.id];
           return (
-            <div key={entry.id} className={definition?.wide ? "lg:col-span-2" : undefined}>
+            <div
+              key={entry.id}
+              className={cn(
+                definition?.wide && "lg:col-span-2",
+                // The list beside this already says it on a wide screen.
+                entry.id === "overdue" && "xl:hidden",
+              )}
+            >
               {node}
             </div>
           );
@@ -204,4 +261,30 @@ export default async function HomePage() {
       </div>
     </div>
   );
+
+  return (
+    <>
+      {cacheable ? <CacheThisPage /> : null}
+      {pane ? (
+        <div
+          data-wide-page
+          className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[16rem_minmax(0,1fr)] xl:items-start"
+        >
+          <PeoplePane pane={pane} everyone={contacts} />
+          {content}
+        </div>
+      ) : (
+        content
+      )}
+    </>
+  );
+}
+
+/** "9 people due now, 2 coming up." */
+function dueSummary({ dueTotal, soonTotal }: { dueTotal: number; soonTotal: number }): string {
+  const people = (count: number) => `${count} ${count === 1 ? "person" : "people"}`;
+  if (dueTotal > 0) {
+    return `${people(dueTotal)} due now${soonTotal > 0 ? `, ${soonTotal} coming up` : ""}.`;
+  }
+  return soonTotal > 0 ? `Nobody due now, ${soonTotal} coming up.` : "You're on top of things.";
 }
