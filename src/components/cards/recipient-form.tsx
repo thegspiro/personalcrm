@@ -35,6 +35,9 @@ import type { Readable } from "@/server/services/cards";
  * several, and saying so could point at a card the lock is hiding.
  */
 
+/** Thumb-sized on a phone, compact beside a mouse. */
+const BUTTON = "h-11 lg:h-8";
+
 function readable(value: Readable | null): string | null {
   if (value === null) return "";
   return "value" in value ? value.value : null;
@@ -44,6 +47,47 @@ function formOf(entries: Record<string, string>): FormData {
   const form = new FormData();
   for (const [key, value] of Object.entries(entries)) form.set(key, value);
   return form;
+}
+
+/**
+ * Both ways of adding, behind one button so the list comes first.
+ *
+ * Open from the start while the list is empty, since adding is then the only
+ * thing to do. It stays open after an add, because a card list is built by
+ * adding several in a row.
+ */
+export function AddToCardList({
+  startOpen,
+  contacts,
+  cardTypes,
+  households,
+}: {
+  startOpen: boolean;
+  contacts: PickerContact[];
+  cardTypes: TermOption[];
+  households: { id: string; name: string }[];
+}) {
+  const [open, setOpen] = React.useState(startOpen);
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      <Button
+        type="button"
+        variant={open ? "outline" : "default"}
+        className="h-11 w-full sm:w-auto sm:justify-self-start lg:h-10"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Icon name={open ? "X" : "Plus"} className="size-4" />
+        {open ? "Done adding" : "Add to the list"}
+      </Button>
+      {open ? (
+        <>
+          <RecipientAddForm contacts={contacts} cardTypes={cardTypes} />
+          <HouseholdAddForm households={households} />
+        </>
+      ) : null}
+    </div>
+  );
 }
 
 export function RecipientAddForm({
@@ -126,7 +170,7 @@ export function RecipientAddForm({
           placeholder={NO_CARD_TYPE_LABEL}
         />
         <div>
-          <SubmitButton size="sm">Add to card list</SubmitButton>
+          <SubmitButton size="sm" className={BUTTON}>Add to card list</SubmitButton>
         </div>
       </form>
     </section>
@@ -164,7 +208,7 @@ export function HouseholdAddForm({ households }: { households: { id: string; nam
             ))}
           </select>
         </Field>
-        <SubmitButton size="sm">Add household</SubmitButton>
+        <SubmitButton size="sm" className={BUTTON}>Add household</SubmitButton>
       </form>
     </section>
   );
@@ -272,7 +316,7 @@ function RecipientItem({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="shrink-0"
+            className="-my-1 -mr-1.5 size-11 shrink-0 lg:size-8"
             aria-expanded={editing}
             aria-label={editing ? `Cancel editing ${label}` : `Edit ${label}`}
             onClick={() => {
@@ -281,7 +325,7 @@ function RecipientItem({
               setChangingType(false);
             }}
           >
-            <Icon name={editing ? "X" : "Pencil"} className="size-3.5" />
+            <Icon name={editing ? "X" : "Pencil"} className="size-4" />
           </Button>
         </div>
 
@@ -335,7 +379,7 @@ function RecipientItem({
                     {recipient.cardTypeLabel ?? "A card type"} (turned off)
                   </p>
                   <div>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setChangingType(true)}>
+                    <Button type="button" variant="ghost" size="sm" className={BUTTON} onClick={() => setChangingType(true)}>
                       Choose another card
                     </Button>
                   </div>
@@ -392,13 +436,13 @@ function RecipientItem({
                 />
               ) : (
                 <div>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setChangingPeople(true)}>
+                  <Button type="button" variant="ghost" size="sm" className={BUTTON} onClick={() => setChangingPeople(true)}>
                     Change who&apos;s on this card
                   </Button>
                 </div>
               )}
               <div>
-                <SubmitButton size="sm">Save</SubmitButton>
+                <SubmitButton size="sm" className={BUTTON}>Save</SubmitButton>
               </div>
             </form>
 
@@ -413,11 +457,11 @@ function RecipientItem({
               >
                 <input type="hidden" name="id" value={recipient.id} />
                 <input type="hidden" name="isActive" value={recipient.isActive ? "false" : "true"} />
-                <SubmitButton size="sm" variant="outline">
+                <SubmitButton size="sm" variant="outline" className={BUTTON}>
                   {recipient.isActive ? "Take off the list" : "Put back on the list"}
                 </SubmitButton>
               </form>
-              <Button type="button" size="sm" variant="ghost" className="text-destructive" onClick={remove}>
+              <Button type="button" size="sm" variant="ghost" className={cn(BUTTON, "text-destructive")} onClick={remove}>
                 Remove
               </Button>
             </div>

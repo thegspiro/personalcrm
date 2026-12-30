@@ -5,7 +5,8 @@ import { privacyScope, viaContactPrivacyWhere } from "@/server/privacy/filter";
 import { listTerms } from "@/server/taxonomy/queries";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/nav/icon";
-import { GiftList } from "@/components/lists/gift-list";
+import { listContactOptions } from "@/server/queries/contacts";
+import { AddGift, GiftList } from "@/components/lists/gift-list";
 import { ListCapNotice } from "@/components/ui/list-cap-notice";
 import { applyCap } from "@/lib/list-cap";
 import { plainDateFromDb } from "@/lib/dates";
@@ -22,7 +23,7 @@ export default async function GiftsPage() {
   const { user } = await getUserContext();
   const scope = await privacyScope();
 
-  const [rows, occasions, cacheable] = await Promise.all([
+  const [rows, occasions, contacts, cacheable] = await Promise.all([
     prisma.gift.findMany({
       // A gift names the person it is for, so listing one bought for a private
       // contact discloses that contact while the lock is closed.
@@ -35,6 +36,7 @@ export default async function GiftsPage() {
       take: CAP + 1,
     }),
     listTerms(user.id, "GIFT_OCCASION"),
+    listContactOptions(user.id),
     offlineCacheable(user.id),
   ]);
 
@@ -44,14 +46,16 @@ export default async function GiftsPage() {
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div>
         <h2 className="text-lg font-semibold tracking-tight">Gifts</h2>
-        <p className="text-xs text-muted-foreground">Ideas, and what you&apos;ve already given.</p>
+        <p className="text-xs text-muted-foreground">What to buy, what&apos;s ready to give, and what you&apos;ve given.</p>
       </div>
+
+      {contacts.length > 0 ? <AddGift contacts={contacts} occasions={occasions} /> : null}
 
       {gifts.length === 0 ? (
         <EmptyState
           icon={<Icon name="Gift" />}
           title="No gifts yet"
-          description="Save ideas from a person's page so you're not stuck in December."
+          description="Save ideas as you hear them, here or on a person's page, so you're not stuck in December."
         />
       ) : (
         <GiftList

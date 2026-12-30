@@ -132,6 +132,9 @@ is the only writer. It always recomputes from the full interaction history:
 - Deleting the most recent interaction must fall back to the one before it.
 - Future-dated interactions are excluded: a planned dinner is not something you
   have done.
+- A snooze holds the next reminder back until the day it ends and no further.
+  It does not restart the cadence. `repairSnoozedReminders` runs at boot to
+  correct reminders stored when it did.
 
 Every write path that touches interactions — including the dating date log and
 quick add — goes through it.
@@ -318,9 +321,9 @@ can mutate data while disconnected.
 
 | Route | Classification | Offline/privacy rule |
 | --- | --- | --- |
-| `/` | Cacheable read-only | Allowed by the account-wide gate only when the dating layer is not rendered. |
+| `/` | Cacheable read-only | Allowed by the account-wide gate only when the dating layer is not rendered. The list of people and the next person due read through the same filtered queries as `/people/[id]`. |
 | `/people` | Cacheable read-only | Contact query is privacy-filtered; account-wide gate still applies. |
-| `/people/[id]` | Cacheable read-only | Conditional: only a non-private contact with no dating section, plus the account-wide gate. Query strings are cached as distinct pages. |
+| `/people/[id]` | Cacheable read-only | Conditional: only a non-private contact with no dating section, plus the account-wide gate. The people list beside the person carries other names and due dates, all privacy-filtered and covered by that same gate. Query strings are cached as distinct pages. |
 | `/people/friends` | Cacheable read-only | Associates, their links and their note counts are privacy-filtered — an associate known only through private contacts, and a note heard from one, are withheld; account-wide gate applies. |
 | `/people/friends/[id]` | Cacheable read-only | Conditional: only a non-private associate, plus the account-wide gate. Its links and notes take the same filters as the roll-up. |
 | `/timeline` | Cacheable read-only | Interactions and their participants are privacy-filtered; account-wide gate applies. |
@@ -329,12 +332,12 @@ can mutate data while disconnected.
 | `/gifts` | Cacheable read-only | Gifts inherit contact privacy; account-wide gate applies. |
 | `/ideas` | Cacheable read-only | General ideas/plans and those attached to visible contacts only; contact pickers are filtered; account-wide gate applies. |
 | `/family` | Cacheable read-only | Relationships, contacts, suggestions, household members, and every household associated with a private contact are privacy-filtered; empty households remain visible. The account-wide gate applies, and each `anchor` query is a distinct saved page. |
-| `/dating`, `/dating/compare` | Deliberately unavailable | Dating content is never written to offline storage. |
+| `/dating`, `/dating/compare`, `/dating/patterns` | Deliberately unavailable | Dating content is never written to offline storage. |
 | `/people/new`, `/people/[id]/edit`, `/people/[id]/backfill` | Deliberately unavailable | Create/edit forms require live reads and server-action validation. |
 | `/locations/[id]` | Deliberately unavailable | Has not opted in: a place page names everyone recorded there, and the set changes as soon as the lock does. |
 | `/offline` | Cacheable read-only | Precached by the worker at install. It is what an uncached page falls back to, so it has to be there before the network is not. |
 | `/settings` | Deliberately unavailable | Contains security, privacy, account, notification, and integration controls. |
-| `/more` | Deliberately unavailable | Navigation-only page has not opted in; its destinations retain their own policies. |
+| `/more` (labelled Lists) | Deliberately unavailable | Navigation-only page has not opted in; its destinations retain their own policies. |
 | `/unlock` | Deliberately unavailable | The privacy boundary must always be evaluated live. |
 | `/login`, `/signup`, `/setup`, `/welcome` | Deliberately unavailable | Authentication and onboarding state must always be evaluated live. |
 | `/api/health` | Deliberately unavailable | A cached health response would be false; the worker never handles `/api/*`. |

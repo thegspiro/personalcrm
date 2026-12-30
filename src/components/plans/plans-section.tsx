@@ -19,6 +19,7 @@ import {
   SectionEmpty,
   SectionRow,
 } from "@/components/contacts/section-card";
+import { LogDateSheet } from "@/components/dating/date-sheets";
 import { formatPartialDate } from "@/lib/date-precision";
 import { formatDistance, type Distance } from "@/lib/geo";
 import { formatMoney, termColorClasses } from "@/lib/format";
@@ -99,6 +100,8 @@ export interface PlanItem {
    * it, and repeating it under each plan would be the same lines twice.
    */
   askAbout?: AskAbout | null;
+  /** The date activity this plan's category already names, when one does. */
+  dateActivityId?: string | null;
 }
 
 export interface PlanPerson {
@@ -551,6 +554,7 @@ export function PlansSection({
   defaultOpen = true,
   places = [],
   placesTruncated = false,
+  dateActivities,
 }: {
   /** Null on a list page, where the section spans everyone. */
   contactId?: string | null;
@@ -563,8 +567,17 @@ export function PlansSection({
   /** Places you have already been, for the venue box. */
   places?: PlaceSuggestion[];
   placesTruncated?: boolean;
+  /**
+   * Given only where the dating layer is on screen. Finishing a plan that names
+   * somebody then asks how it went and logs a date, where everywhere else it is
+   * filed as a hangout. `/ideas` never passes it: that page can be saved
+   * offline, so nothing on it may say who is being dated.
+   */
+  dateActivities?: TermOption[];
 }) {
   const run = useAction();
+  const [logging, setLogging] = React.useState<PlanItem | null>(null);
+  const [logOpen, setLogOpen] = React.useState(false);
   // Which rows have a completion in flight. `useAction` does not expose its
   // pending state, and a second click is a wasted round trip even though the
   // server refuses it — the in-place path by its atomic claim, the shared-idea
@@ -673,6 +686,11 @@ export function PlansSection({
                   // Both completion paths are single-use on the server, so
                   // this only saves the round trip and the second toast.
                   if (completing.has(plan.id)) return;
+                  if (dateActivities && plan.contact) {
+                    setLogging(plan);
+                    setLogOpen(true);
+                    return;
+                  }
                   setCompleting((ids) => new Set(ids).add(plan.id));
                   const form = new FormData();
                   form.set("id", plan.id);
@@ -927,6 +945,23 @@ export function PlansSection({
           </SectionRow>
         ))
       )}
+      {logging?.contact && dateActivities ? (
+        <LogDateSheet
+          open={logOpen}
+          onOpenChange={setLogOpen}
+          person={logging.contact}
+          plan={{
+            id: logging.id,
+            title: logging.title,
+            location: logging.location,
+            // The day left on a plan that was called off is not when it happened.
+            day: logging.status === "PLANNED" ? logging.plannedFor : null,
+            startMinute: logging.plannedStartMinute,
+            activityTypeId: logging.dateActivityId ?? null,
+          }}
+          activityTypes={dateActivities}
+        />
+      ) : null}
     </SectionCard>
   );
 }

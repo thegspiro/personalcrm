@@ -54,6 +54,7 @@ const {
   promoteAssociate,
   unlinkAssociate,
   updateAssociate,
+  updateAssociateDetails,
   updateAssociateLink,
   updateAssociateNote,
 } = await import("@/server/actions/details");
@@ -522,6 +523,90 @@ describe.skipIf(!hasTestDatabase)("people in their life", () => {
     });
   });
 
+  describe("details", () => {
+    const DETAILS = {
+      nickname: "Bobby",
+      pronouns: "he/him",
+      occupation: "Nurse",
+      employer: "St Mary's",
+      city: "Austin",
+      region: "Texas",
+      country: "USA",
+      phone: "555 0100",
+      email: "bob@example.com",
+      birthDate: "1904-03-14",
+      birthDatePrecision: "MONTH_DAY",
+    };
+
+    it("keeps what was filled in, with a yearless birthday still yearless", async () => {
+      const id = await add();
+      expect(await updateAssociateDetails(form({ id, ...DETAILS }))).toMatchObject({ ok: true });
+
+      expect((await getAssociate(ownerId, id))?.details).toEqual({
+        ...DETAILS,
+        birthDate: { year: 1904, month: 3, day: 14 },
+      });
+      const [group] = (await listAssociateGroups(ownerId)).items;
+      expect(group.entries[0]!.about).toBe("Nurse at St Mary's · Austin, Texas, USA");
+    });
+
+    it("clears a field left blank, and a birthday only when asked to", async () => {
+      const id = await add();
+      await updateAssociateDetails(form({ id, ...DETAILS }));
+      await updateAssociateDetails(form({ id, ...DETAILS, phone: "", clearBirthDate: "true" }));
+
+      const details = (await getAssociate(ownerId, id))!.details;
+      expect(details).toMatchObject({ phone: null, birthDate: null, email: "bob@example.com" });
+    });
+
+    it("survives a correction to the name, whose form does not carry them", async () => {
+      const id = await add();
+      await updateAssociateDetails(form({ id, ...DETAILS }));
+      await updateAssociate(form({ id, name: "Robert" }));
+      expect((await getAssociate(ownerId, id))?.details.occupation).toBe("Nurse");
+    });
+
+    it("tells a friend's page only that there are some", async () => {
+      // A detail has no source, so showing it there would imply Alice knows it.
+      const id = await add();
+      expect((await associatesForContact(ownerId, aliceId))[0]!.hasDetails).toBe(false);
+      await updateAssociateDetails(form({ id, occupation: "Nurse" }));
+
+      const [entry] = await associatesForContact(ownerId, aliceId);
+      expect(entry!.hasDetails).toBe(true);
+      expect(JSON.stringify(entry)).not.toContain("Nurse");
+    });
+
+    it("refuses a value too long for its column, and a date that is not one", async () => {
+      const id = await add();
+      const long = await updateAssociateDetails(form({ id, pronouns: "x".repeat(49) }));
+      expect(long.fieldErrors).toHaveProperty("pronouns");
+      const bad = await updateAssociateDetails(form({ id, birthDate: "2026-02-31" }));
+      expect(bad.fieldErrors).toHaveProperty("birthDate");
+    });
+
+    it("refuses another account's entry", async () => {
+      const theirs = await foreignEntry();
+      expect(await updateAssociateDetails(form({ id: theirs.id, city: "Austin" }))).toMatchObject({
+        ok: false,
+      });
+      expect((await prisma.associate.findUniqueOrThrow({ where: { id: theirs.id } })).city).toBeNull();
+    });
+
+    it("is out of reach, and out of the list, while the lock hides the entry", async () => {
+      const id = await add({ isPrivate: "true" });
+      await updateAssociateDetails(form({ id, occupation: "Nurse" }));
+      lock();
+
+      expect(await updateAssociateDetails(form({ id, occupation: "Doctor" }))).toMatchObject({
+        ok: false,
+      });
+      expect(await getAssociate(ownerId, id)).toBeNull();
+      expect(JSON.stringify(await listAssociateGroups(ownerId))).not.toContain("Nurse");
+      expect((await prisma.associate.findUniqueOrThrow({ where: { id } })).occupation).toBe("Nurse");
+    });
+  });
+
   describe("the privacy lock", () => {
     it("withholds an entry marked private on an ordinary person", async () => {
       await add({ isPrivate: "true" });
@@ -882,6 +967,21 @@ describe.skipIf(!hasTestDatabase)("people in their life", () => {
       );
     });
 
+    it("fills in missing details, and keeps one they disagree on as a note", async () => {
+      const keep = await add();
+      const drop = await add({ name: "Bobby" });
+      await updateAssociateDetails(form({ id: keep, phone: "555 0100" }));
+      await updateAssociateDetails(form({ id: drop, phone: "555 0199", city: "Austin" }));
+
+      expect(await mergeAssociates(form({ keepId: keep, mergeId: drop }))).toMatchObject({ ok: true });
+
+      const merged = (await getAssociate(ownerId, keep))!;
+      expect(merged.details).toMatchObject({ phone: "555 0100", city: "Austin" });
+      expect(merged.notes).toEqual([
+        expect.objectContaining({ kind: "DETAIL", content: "Phone: 555 0199", heardFrom: null }),
+      ]);
+    });
+
     it("merges two links to the same friend into one, keeping the wording there is", async () => {
       const keep = await add({ howTheyKnow: "" });
       const drop = await add({ name: "Bobby", howTheyKnow: "Colleague" });
@@ -997,6 +1097,58 @@ describe.skipIf(!hasTestDatabase)("people in their life", () => {
       const row = await prisma.associate.findUniqueOrThrow({ where: { id }, include: { notes: true } });
       expect(row.promotedContactId).toBe(personId);
       expect(row.notes).toHaveLength(3);
+    });
+
+    it("fills in the new profile from the details, and then stops them being edited", async () => {
+      const id = await add();
+      await updateAssociateDetails(
+        form({
+          id,
+          nickname: "Bobby",
+          occupation: "Nurse",
+          city: "Austin",
+          phone: "555 0100",
+          email: "bob@example.com",
+          birthDate: "1990-01-01",
+          birthDatePrecision: "YEAR",
+        }),
+      );
+      const result = await promote(id);
+
+      const person = await prisma.contact.findUniqueOrThrow({
+        where: { id: result.data!.contactId },
+        include: { methods: { orderBy: { sortOrder: "asc" }, include: { type: true } } },
+      });
+      expect(person).toMatchObject({
+        firstName: "Bob",
+        nickname: "Bobby",
+        occupation: "Nurse",
+        employer: null,
+        city: "Austin",
+        birthDatePrecision: "YEAR",
+      });
+      expect(plainDateFromDb(person.birthDate!)).toEqual({ year: 1990, month: 1, day: 1 });
+      expect(person.methods.map((m) => [m.type?.slug, m.value, m.isPrimary])).toEqual([
+        ["mobile", "555 0100", true],
+        ["email", "bob@example.com", false],
+      ]);
+
+      expect(await updateAssociateDetails(form({ id, city: "Dallas" }))).toMatchObject({ ok: false });
+      expect((await getAssociate(ownerId, id))?.details.city).toBe("Austin");
+    });
+
+    it("carries an email across even when its type was deleted", async () => {
+      const id = await add();
+      await updateAssociateDetails(form({ id, email: "bob@example.com" }));
+      await prisma.taxonomyTerm.deleteMany({
+        where: { ownerId, kind: "CONTACT_METHOD_TYPE", slug: "email" },
+      });
+      const result = await promote(id);
+      expect(
+        await prisma.contactMethod.findMany({ where: { contactId: result.data!.contactId } }),
+      ).toEqual([
+        expect.objectContaining({ value: "bob@example.com", typeId: null, isPrimary: true }),
+      ]);
     });
 
     it("copies a note heard from a private friend as a private fact", async () => {

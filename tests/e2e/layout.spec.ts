@@ -17,6 +17,7 @@ const ROUTES = [
   "/timeline",
   "/dating",
   "/dating/compare",
+  "/dating/patterns",
   "/family",
   "/tasks",
   "/ideas",

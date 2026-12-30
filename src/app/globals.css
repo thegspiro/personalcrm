@@ -112,21 +112,21 @@
 }
 
 .dark {
-  --background: oklch(0.155 0.011 265);
-  --foreground: oklch(0.955 0.004 265);
+  --background: oklch(0.207 0.01 250);
+  --foreground: oklch(0.957 0.005 250);
 
-  --card: oklch(0.196 0.013 265);
+  --card: oklch(0.237 0.014 253);
   --card-foreground: var(--foreground);
-  --popover: oklch(0.208 0.014 265);
+  --popover: oklch(0.262 0.016 252);
   --popover-foreground: var(--foreground);
 
-  --muted: oklch(0.238 0.014 265);
-  --muted-foreground: oklch(0.7 0.016 265);
+  --muted: oklch(0.29 0.017 254);
+  --muted-foreground: oklch(0.744 0.019 253);
 
-  --border: oklch(0.285 0.015 265);
-  --input: oklch(0.3 0.015 265);
+  --border: oklch(0.357 0.02 254);
+  --input: oklch(0.427 0.024 253);
 
-  --secondary: oklch(0.245 0.014 265);
+  --secondary: oklch(0.307 0.017 255);
   --secondary-foreground: oklch(0.94 0.005 265);
 
   --destructive: oklch(0.67 0.19 25);
@@ -138,9 +138,9 @@
   --warning-11: oklch(0.86 0.12 75);
   --destructive-11: oklch(0.82 0.13 25);
 
-  --sidebar: oklch(0.175 0.012 265);
+  --sidebar: oklch(0.224 0.012 251);
 
-  --accent-3: oklch(0.26 0.045 295);
+  --accent-3: oklch(0.31 0.045 295);
   --accent-6: oklch(0.36 0.1 295);
   --accent-8: oklch(0.58 0.185 295);
   --accent-9: oklch(0.68 0.175 295);
@@ -151,7 +151,7 @@
 }
 
 .dark[data-accent="blue"], .dark [data-accent="blue"] {
-  --accent-3: oklch(0.26 0.05 250);
+  --accent-3: oklch(0.31 0.05 250);
   --accent-6: oklch(0.36 0.11 250);
   --accent-8: oklch(0.58 0.17 250);
   --accent-9: oklch(0.7 0.15 245);
@@ -160,7 +160,7 @@
   --ring: var(--accent-8);
 }
 .dark[data-accent="teal"], .dark [data-accent="teal"] {
-  --accent-3: oklch(0.26 0.04 195);
+  --accent-3: oklch(0.31 0.04 195);
   --accent-6: oklch(0.36 0.08 195);
   --accent-8: oklch(0.6 0.115 190);
   --accent-9: oklch(0.72 0.11 190);
@@ -169,7 +169,7 @@
   --ring: var(--accent-8);
 }
 .dark[data-accent="emerald"], .dark [data-accent="emerald"] {
-  --accent-3: oklch(0.26 0.045 160);
+  --accent-3: oklch(0.31 0.045 160);
   --accent-6: oklch(0.36 0.09 160);
   --accent-8: oklch(0.6 0.13 160);
   --accent-9: oklch(0.72 0.13 160);
@@ -178,7 +178,7 @@
   --ring: var(--accent-8);
 }
 .dark[data-accent="amber"], .dark [data-accent="amber"] {
-  --accent-3: oklch(0.27 0.045 70);
+  --accent-3: oklch(0.31 0.045 70);
   --accent-6: oklch(0.38 0.09 70);
   --accent-8: oklch(0.66 0.14 65);
   --accent-9: oklch(0.79 0.15 72);
@@ -187,7 +187,7 @@
   --ring: var(--accent-8);
 }
 .dark[data-accent="rose"], .dark [data-accent="rose"] {
-  --accent-3: oklch(0.26 0.05 15);
+  --accent-3: oklch(0.31 0.05 15);
   --accent-6: oklch(0.36 0.11 15);
   --accent-8: oklch(0.6 0.18 15);
   --accent-9: oklch(0.71 0.16 14);

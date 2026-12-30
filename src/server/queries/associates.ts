@@ -12,6 +12,13 @@ import {
 import { applyCap, type CappedList } from "@/lib/list-cap";
 import { plainDateFromDb, type PlainDate } from "@/lib/dates";
 import { displayName } from "@/lib/utils";
+import {
+  hasAssociateDetails,
+  placeLine,
+  workLine,
+  type AssociateDetails,
+} from "@/lib/associate-details";
+import { toAssociateDetails } from "@/server/services/associates";
 
 /**
  * Reads for the people in your contacts' lives.
@@ -175,6 +182,12 @@ function linkInclude(scope: PrivacyScope) {
 export interface ContactAssociate extends AssociateBase {
   /** How *this* contact knows them. */
   howTheyKnow: string | null;
+  /**
+   * Whether anything is filled in on their own page. Only the yes or no: a
+   * detail does not say who told you, so it is not shown here as something
+   * this contact might know.
+   */
+  hasDetails: boolean;
   /** The other visible people whose lives they are in. */
   alsoKnownTo: PersonRef[];
   /** What this contact told you — safe to raise with them. */
@@ -220,6 +233,7 @@ export async function associatesForContact(
     return {
       ...toBase(link.associate, ownerId),
       howTheyKnow: link.howTheyKnow,
+      hasDetails: hasAssociateDetails(toAssociateDetails(link.associate)),
       alsoKnownTo: link.associate.links
         .filter((other) => other.contactId !== contactId)
         .map((other) => ({ id: other.contact.id, name: displayName(other.contact) })),
@@ -269,6 +283,7 @@ export async function linkableAssociates(
 // --- the associate's own page ----------------------------------------------
 
 export interface AssociateDetail extends AssociateBase {
+  details: AssociateDetails;
   links: AssociateLinkView[];
   notes: AssociateNoteView[];
 }
@@ -290,6 +305,7 @@ export async function getAssociate(
   if (!row) return null;
   return {
     ...toBase(row, ownerId),
+    details: toAssociateDetails(row),
     links: row.links.map((link) => ({
       contact: { id: link.contact.id, name: displayName(link.contact) },
       howTheyKnow: link.howTheyKnow,
@@ -488,6 +504,8 @@ export async function askAboutForContacts(
 
 export interface AssociateEntry extends AssociateBase {
   howTheyKnow: string | null;
+  /** Job and place, so two people called Sam can be told apart. */
+  about: string | null;
   /** How many notes you hold about them, under the same lock as the notes. */
   noteCount: number;
 }
@@ -551,6 +569,7 @@ export async function listAssociateGroups(
     const entry: AssociateEntry = {
       ...toBase(row.associate, ownerId),
       howTheyKnow: row.howTheyKnow,
+      about: [workLine(row.associate), placeLine(row.associate)].filter(Boolean).join(" · ") || null,
       noteCount: row.associate._count.notes,
     };
     const last = groups.at(-1);

@@ -64,6 +64,9 @@ export function AssociateList({ groups }: { groups: AssociateGroup[] }) {
                 {entry.howTheyKnow ? (
                   <p className="text-xs text-muted-foreground">{entry.howTheyKnow}</p>
                 ) : null}
+                {entry.about ? (
+                  <p className="break-words text-xs text-muted-foreground">{entry.about}</p>
+                ) : null}
                 {entry.noteCount > 0 ? (
                   <p className="text-xs text-muted-foreground">
                     {entry.noteCount === 1 ? "1 note" : `${entry.noteCount} notes`}

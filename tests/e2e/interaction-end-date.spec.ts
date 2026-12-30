@@ -50,7 +50,7 @@ test("quick add offers an end date and saves it", async ({ page }) => {
   await form.getByLabel("What").fill(TITLE());
   await form.getByLabel("Ends (optional)").fill(END_DAY);
   await form.getByRole("button", { name: "Log it" }).click();
-  await expect(page.getByText("Logged")).toBeVisible();
+  await expect(page.getByText("Logged", { exact: true })).toBeVisible();
 });
 
 test("the timeline shows when it runs until", async ({ page }) => {

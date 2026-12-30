@@ -166,7 +166,7 @@ test("the end day of something under way is withheld while locked", async ({ pag
   const form = page.locator("form").filter({ hasText: "From " }).first();
   await form.getByLabel("Ends (optional)").fill(endDay);
   await form.getByRole("button", { name: "Log it" }).click();
-  await expect(page.getByText("Logged")).toBeVisible();
+  await expect(page.getByText("Logged", { exact: true })).toBeVisible();
 
   // A fresh session, so the lock is closed.
   await page.goto(url);
@@ -342,12 +342,26 @@ test("a dating write already on screen is refused after server expiration", asyn
   await expect(page.getByText("Unlock with your PIN first.")).toBeVisible();
 });
 
+/**
+ * The switch moves before its save has finished, so its state says nothing
+ * about the server. Leaving on the strength of it cancels the save.
+ */
+async function toggleHideDating(page: Page) {
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/settings",
+  );
+  await page.getByRole("switch", { name: /Hide the dating module/ }).click();
+  expect((await saved).ok()).toBe(true);
+}
+
 test("hiding the module removes it from navigation and blocks the route", async ({
   page,
 }) => {
   await ensureSignedIn(page);
   await openPrivacySettings(page);
-  await page.getByRole("switch", { name: /Hide the dating module/ }).click();
+  await toggleHideDating(page);
   await expect(
     page.getByRole("switch", { name: /Hide the dating module/ }),
   ).toBeChecked();
@@ -363,7 +377,7 @@ test("hiding the module removes it from navigation and blocks the route", async 
   // Put it back: a test that leaves a global setting on becomes a trap for
   // everything that runs after it.
   await openPrivacySettings(page);
-  await page.getByRole("switch", { name: /Hide the dating module/ }).click();
+  await toggleHideDating(page);
   await expect(
     page.getByRole("switch", { name: /Hide the dating module/ }),
   ).not.toBeChecked();

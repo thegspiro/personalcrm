@@ -91,6 +91,7 @@ export interface UpcomingDate {
   /** Which anniversary this will be, when the original year is known. */
   turning: number | null;
   precision: DatePrecision;
+  isBirthday: boolean;
 }
 
 /**
@@ -168,6 +169,7 @@ export async function getUpcomingDates(
           ? yearsSince(anchor, row.precision, occursOn)
           : null,
       precision: row.recurrence === "NONE" ? row.precision : "DAY",
+      isBirthday: "canonicalBirthday" in row || isBirthdayImportantDate(row),
     });
   }
 

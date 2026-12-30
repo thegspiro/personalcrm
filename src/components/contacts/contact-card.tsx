@@ -35,43 +35,47 @@ export function ContactCard({
         <AvatarFallback>{initialsOf(contact.firstName, contact.lastName)}</AvatarFallback>
       </Avatar>
 
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm font-medium">{displayName(contact)}</span>
-          {contact.isFavorite ? (
-            <Star className="size-3.5 shrink-0 fill-[var(--warning)] text-[var(--warning)]" />
-          ) : null}
+      {/* The due label goes under the name on a phone: at the right edge the
+          floating button sits on top of it. */}
+      <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+        <div className="min-w-0 sm:flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 truncate text-sm font-medium">{displayName(contact)}</span>
+            {contact.isFavorite ? (
+              <Star className="size-3.5 shrink-0 fill-[var(--warning)] text-[var(--warning)]" />
+            ) : null}
+          </div>
+
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+            {contact.category ? (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5",
+                  termColorClasses(contact.category.color),
+                )}
+              >
+                {contact.category.icon ? (
+                  <Icon name={contact.category.icon} className="size-3" />
+                ) : null}
+                {contact.category.label}
+              </span>
+            ) : null}
+            {contact.occupation ? <span className="truncate">{contact.occupation}</span> : null}
+            {contact.city ? <span className="truncate">{contact.city}</span> : null}
+          </div>
         </div>
 
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-          {contact.category ? (
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5",
-                termColorClasses(contact.category.color),
-              )}
-            >
-              {contact.category.icon ? (
-                <Icon name={contact.category.icon} className="size-3" />
-              ) : null}
-              {contact.category.label}
-            </span>
-          ) : null}
-          {contact.occupation ? <span className="truncate">{contact.occupation}</span> : null}
-          {contact.city ? <span className="truncate">{contact.city}</span> : null}
-        </div>
+        {message && status !== "none" ? (
+          <span
+            className={cn(
+              "shrink-0 self-start whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-medium sm:self-auto",
+              STATUS_STYLES[status],
+            )}
+          >
+            {message}
+          </span>
+        ) : null}
       </div>
-
-      {message && status !== "none" ? (
-        <span
-          className={cn(
-            "shrink-0 whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-medium",
-            STATUS_STYLES[status],
-          )}
-        >
-          {message}
-        </span>
-      ) : null}
     </Link>
   );
 }

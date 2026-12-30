@@ -8,7 +8,7 @@ import {
   summarizeReciprocity,
   type ReciprocitySummary,
 } from "@/lib/reciprocity";
-import { DUE_SOON_DAYS } from "@/lib/cadence";
+import { DUE_SOON_DAYS, daysUntilTouch, dueLabel } from "@/lib/cadence";
 import {
   associatePrivacyWhere,
   contactPrivacyWhere,
@@ -194,6 +194,64 @@ export async function listContacts(
     prisma.contact.count({ where }),
   ]);
   return { items, total };
+}
+
+/** Rows sent to the list beside a person. The counts with them are never capped. */
+const PANE_LIMIT = 50;
+
+export interface PanePerson {
+  id: string;
+  firstName: string;
+  lastName: string | null;
+  nickname: string | null;
+  avatarPath: string | null;
+}
+
+export interface DuePanePerson extends PanePerson {
+  /** Already worded in the account's timezone: "3d overdue", "today". */
+  due: string;
+}
+
+export interface PeoplePaneData {
+  due: DuePanePerson[];
+  soon: DuePanePerson[];
+  dueTotal: number;
+  soonTotal: number;
+}
+
+/**
+ * Who is due and who is coming up, for the list beside a person and on Today.
+ *
+ * One read for both screens, so they cannot disagree about who is due. The
+ * totals are counted rather than measured from the rows: Today used to
+ * announce how many people were due by the length of a list cut at eight.
+ */
+export async function getPeoplePane(ownerId: string, timezone: string): Promise<PeoplePaneData> {
+  const [rows, actionable] = await Promise.all([
+    listContacts(ownerId, { dueStatus: "soon", sort: "overdue", take: PANE_LIMIT }, timezone),
+    listContacts(ownerId, { dueStatus: "actionable", take: 1 }, timezone),
+  ]);
+
+  const due: DuePanePerson[] = [];
+  const soon: DuePanePerson[] = [];
+  for (const row of rows.items) {
+    const days = daysUntilTouch(row.nextTouchAt, timezone) ?? 0;
+    // Only what the list draws: these rows cross into a client component.
+    (days <= 0 ? due : soon).push({
+      id: row.id,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      nickname: row.nickname,
+      avatarPath: row.avatarPath,
+      due: dueLabel(days),
+    });
+  }
+  return {
+    due,
+    soon,
+    dueTotal: actionable.total,
+    soonTotal: Math.max(0, rows.total - actionable.total),
+  };
 }
 
 /**

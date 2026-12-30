@@ -251,6 +251,11 @@ navigation and the dashboard altogether.
 
 - **Every dating write re-checks the lock.** Server actions are public POST
   endpoints; they do not trust that the page was gated.
+- **The dating page's upcoming, unlogged and patterns reads take the same
+  fragments.** `queries/dating-outlook.ts` filters by contact and by
+  interaction as well as sitting behind the page gate, and `/dating/patterns`
+  redirects to the lock before it reads anything. `/ideas` can be saved offline,
+  so it is never told which plans belong to someone being dated.
 - **Date retrospectives stay in the locked dating layer.** Repeat-date queries
   are owner-scoped and run only after unlock; private `nextTimeNotes` are never
   copied into the non-private `Plan.notes` field.
@@ -602,6 +607,7 @@ discovered:
 | | Plan titles and the contact name, when present | `Late showing at the Alamo — Dana Whitfield` |
 | | Every important date in the next 14 days, under "Coming up" | `Birthday — Dana Whitfield (in 10 days, 2026-09-14)` |
 | | For a birthday recorded with its year, the age reached | `turning 40` |
+| | For your partner: the title of something that ended yesterday, and on Thursdays one saved plan | `Ask Dana Whitfield how it went: Job interview` |
 | | How overdue each cadence or task is, or how far off and on which day | `(12 days overdue)`, `(in 2 days, 2026-09-04)` |
 
 A plan sends nothing unless you have asked it to: reminders are off on every

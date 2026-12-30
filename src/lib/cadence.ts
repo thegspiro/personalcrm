@@ -22,17 +22,20 @@ export interface CadenceInput {
 /**
  * When the next check-in is due.
  *
- * The clock starts at the later of the last interaction and the end of any
- * snooze, so snoozing someone genuinely pushes them out rather than leaving
- * them to pop straight back onto the list.
+ * The cadence runs from the last interaction, and a snooze holds the result
+ * back until the day it ends — no further. Counting the cadence again from the
+ * end of the snooze, as this once did, turned "7 days" on a quarterly contact
+ * into 97: the person vanished for a season after being put off for a week. A
+ * snooze shorter than the time left changes nothing, so it can never bring
+ * someone forward either.
  */
 export function computeNextTouchAt(input: CadenceInput): Date | null {
   const cadence = input.cadenceDays;
   if (!cadence || cadence <= 0) return null;
 
   const last = input.lastInteractionAt ?? input.createdAt;
-  const base = Math.max(last.getTime(), input.snoozedUntil?.getTime() ?? 0);
-  return new Date(base + cadence * MS_PER_DAY);
+  const due = last.getTime() + cadence * MS_PER_DAY;
+  return new Date(Math.max(due, input.snoozedUntil?.getTime() ?? 0));
 }
 
 /**

@@ -22,7 +22,8 @@ import {
   viaOptionalContactPrivacyWhere,
   type PrivacyScope,
 } from "@/server/privacy/filter";
-import { calendarDateInTz, plainDateFromDb, plainDateKey, plainDateToDb } from "@/lib/dates";
+import { calendarDateInTz, parsePlainDate, plainDateFromDb, plainDateKey, plainDateToDb } from "@/lib/dates";
+import { isGiftStatus, type GiftStatusValue } from "@/lib/gifts";
 import { formatPartialDate, isValidPartialDateRange } from "@/lib/date-precision";
 import { displayName } from "@/lib/utils";
 import {
@@ -51,7 +52,12 @@ import {
 import { PLAN_MINUTE_MAX, parsePlanDuration, parsePlanMinute, planInstant } from "@/lib/plan-time";
 import { closePlanAsInteraction } from "@/server/services/plans";
 import { recomputeContactActivity } from "@/server/services/contact-activity";
-import { mergeAssociateInto } from "@/server/services/associates";
+import {
+  ASSOCIATE_DETAIL_SELECT,
+  mergeAssociateInto,
+  toAssociateDetails,
+} from "@/server/services/associates";
+import { ASSOCIATE_DETAIL_LIMITS, type AssociateTextDetail } from "@/lib/associate-details";
 import { findTermBySlug } from "@/server/taxonomy/queries";
 import {
   type ActionResult,
@@ -760,6 +766,19 @@ const promoteSchema = z.object({
   lastName: z.string().trim().max(120).optional(),
 });
 
+/** What to call each detail when refusing one. */
+const DETAIL_NAMES: Record<AssociateTextDetail, string> = {
+  nickname: "nickname",
+  pronouns: "pronouns",
+  occupation: "job",
+  employer: "company",
+  city: "city",
+  region: "state",
+  country: "country",
+  phone: "phone number",
+  email: "email address",
+};
+
 const PROMOTED_READ_ONLY = "They're tracked as a person now — edit their profile.";
 
 /** Thrown inside a transaction when the associate was promoted or deleted underneath it. */
@@ -966,6 +985,62 @@ export async function updateAssociate(form: FormData): Promise<ActionResult> {
           data: { howTheyKnow: howTheyKnow.data ?? null },
         });
       }
+    });
+  } catch (error) {
+    if (error instanceof AssociateGone) return fail(PROMOTED_READ_ONLY);
+    throw error;
+  }
+
+  touchAssociate(id, await linkedContactIds(ownerId, id));
+  return ok();
+}
+
+/**
+ * Replace the details held about an associate: job, birthday, number and so on.
+ *
+ * Its own action rather than more fields on `updateAssociate`, for the reason
+ * `updateAssociateLink` is: the forms that correct a name do not carry these,
+ * and an action that reads the whole form would clear every one of them.
+ */
+export async function updateAssociateDetails(form: FormData): Promise<ActionResult> {
+  const { ownerId } = await owner();
+  const id = str(form, "id");
+  if (!id) return fail("Not found.");
+
+  const scope = await privacyScope();
+  const existing = await reachableAssociate(ownerId, id, scope);
+  if (!existing) return fail("Not found.");
+  if (existing.promotedContactId) return fail(PROMOTED_READ_ONLY);
+
+  const text = {} as Record<AssociateTextDetail, string | null>;
+  for (const key of Object.keys(ASSOCIATE_DETAIL_LIMITS) as AssociateTextDetail[]) {
+    const value = str(form, key) ?? null;
+    const limit = ASSOCIATE_DETAIL_LIMITS[key];
+    if (value && value.length > limit) {
+      return fieldError(key, `Keep the ${DETAIL_NAMES[key]} under ${limit} characters.`);
+    }
+    text[key] = value;
+  }
+
+  // The date picker has no way back to empty, so forgetting a birthday is
+  // asked for by name.
+  const forget = bool(form, "clearBirthDate");
+  const birth = forget ? undefined : partialDate(form, "birthDate");
+  if (!forget && !birth && str(form, "birthDate")) {
+    return fieldError("birthDate", "That birthday is not a real date.");
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      await lockUnpromoted(tx, ownerId, id);
+      await tx.associate.update({
+        where: { id },
+        data: {
+          ...text,
+          birthDate: birth?.date ?? null,
+          birthDatePrecision: birth?.precision ?? "DAY",
+        },
+      });
     });
   } catch (error) {
     if (error instanceof AssociateGone) return fail(PROMOTED_READ_ONLY);
@@ -1374,7 +1449,8 @@ function noteAsFact(note: {
  * this person had a profile, and deleting it would be a status change that
  * destroys something. It stops being editable in place instead.
  *
- * Every note is copied onto the new person as a fact, each one still saying
+ * The details go onto the new profile's own fields, with the phone and email
+ * as contact methods. Every note is copied on as a fact, each one still saying
  * who it was heard from. A note heard from a private friend becomes a private
  * fact, so the copy is hidden exactly where the original was. The
  * relationship is written to `contactId` — the friend whose page this was
@@ -1427,6 +1503,15 @@ export async function promoteAssociate(
   });
   if (!type) return fail(UNKNOWN_TERM);
 
+  // The taxonomy is the account's own, so either term may have been deleted. A
+  // number with no type is still worth carrying across; losing it is not.
+  const methodTerms = await prisma.taxonomyTerm.findMany({
+    where: { ownerId, kind: "CONTACT_METHOD_TYPE", slug: { in: ["mobile", "email"] } },
+    select: { id: true, slug: true },
+  });
+  const methodType = (slug: string) =>
+    methodTerms.find((term) => term.slug === slug)?.id ?? null;
+
   let personId: string;
   try {
     personId = await prisma.$transaction(async (tx) => {
@@ -1454,12 +1539,35 @@ export async function promoteAssociate(
       // transaction opened.
       const isPrivate = Boolean(locked.isPrivate) || Boolean(locked.parentPrivate);
 
+      // Read once the row is held, so details saved in another tab are either
+      // here already or refused by `lockUnpromoted` after this commits.
+      const { phone, email, birthDate, ...profile } = toAssociateDetails(
+        await tx.associate.findFirstOrThrow({
+          where: { id, ownerId },
+          select: ASSOCIATE_DETAIL_SELECT,
+        }),
+      );
+      const methods = [
+        ...(phone ? [{ value: phone, typeId: methodType("mobile") }] : []),
+        ...(email ? [{ value: email, typeId: methodType("email") }] : []),
+      ];
+
       const person = await tx.contact.create({
         data: {
           ownerId,
           firstName: parsed.data.firstName,
           lastName: parsed.data.lastName ?? null,
+          ...profile,
+          birthDate: birthDate ? plainDateToDb(birthDate) : null,
           isPrivate,
+          methods: {
+            // The first is the one to try first, as for a method added by hand.
+            create: methods.map((method, order) => ({
+              ...method,
+              isPrimary: order === 0,
+              sortOrder: order,
+            })),
+          },
         },
       });
 
@@ -2354,6 +2462,7 @@ export async function completePlan(form: FormData): Promise<ActionResult> {
     occurredAt,
     title: existing.title,
     notes: str(form, "notes") ?? null,
+    isPrivate: bool(form, "isPrivate"),
     location: existing.location,
     locationId: refs.locationId,
     participants: { create: [{ contactId }] },
@@ -2619,7 +2728,8 @@ export async function createGift(form: FormData): Promise<ActionResult<{ id: str
   const { ownerId } = await owner();
   const contactId = str(form, "contactId");
   const name = str(form, "name");
-  if (!contactId || !name) return fail("What's the gift?");
+  if (!name) return fail("What's the gift?");
+  if (!contactId) return fail("Choose who it's for.");
   if (!(await ownsContact(ownerId, contactId))) return fail("Contact not found.");
 
   const price = num(form, "price");
@@ -2682,6 +2792,47 @@ export async function updateGift(form: FormData): Promise<ActionResult> {
       occurredOn: plainDate(form, "occurredOn") ?? null,
     },
   });
+
+  touch(existing.contactId);
+  revalidatePath("/gifts");
+  return ok();
+}
+
+/**
+ * Move a gift one step along without opening its form.
+ *
+ * Only the status and, when it is handed over, the day are written: going
+ * through `updateGift` would send the whole form, and a button that posts a
+ * copy of the row overwrites whatever another tab corrected since.
+ *
+ * Marking it given fills in today, in the account's timezone, unless a day is
+ * already recorded, because the timeline only shows a given gift that has one.
+ * `occurredOn` is for undoing that: the day the gift had before, or null for
+ * none. Left out, the stored day is kept.
+ */
+export async function setGiftStatus(
+  id: string,
+  status: GiftStatusValue,
+  occurredOn?: string | null,
+): Promise<ActionResult> {
+  const { ownerId, timezone } = await owner();
+  if (typeof id !== "string" || !id || !isGiftStatus(status)) return fail("Not found.");
+  const day = typeof occurredOn === "string" ? parsePlainDate(occurredOn) : null;
+  if (occurredOn !== undefined && occurredOn !== null && !day) return fail("That date isn't valid.");
+
+  const existing = await prisma.gift.findFirst({
+    where: { id, ownerId, ...viaContactPrivacyWhere(await privacyScope()) },
+    select: { contactId: true, occurredOn: true },
+  });
+  if (!existing) return fail("Not found.");
+
+  let nextDay = existing.occurredOn;
+  if (occurredOn !== undefined) nextDay = day ? plainDateToDb(day) : null;
+  else if (status === "GIVEN" && !nextDay) {
+    nextDay = plainDateToDb(calendarDateInTz(new Date(), timezone));
+  }
+
+  await prisma.gift.update({ where: { id }, data: { status, occurredOn: nextDay } });
 
   touch(existing.contactId);
   revalidatePath("/gifts");

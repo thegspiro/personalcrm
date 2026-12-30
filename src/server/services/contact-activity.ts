@@ -27,7 +27,8 @@ type Tx = Prisma.TransactionClient;
  * has *started*: while you are away with someone the clock is not running, and
  * it starts when you part. One that has not started is excluded like any other
  * future interaction, end date and all. Nothing here runs when a start arrives
- * on its own, which is what `refreshStartedSpans` is for.
+ * on its own, which is what `refreshStartedInteractions` and
+ * `refreshStartedSpans` are for.
  */
 export async function recomputeContactActivity(
   tx: Tx,
@@ -43,6 +44,7 @@ export async function recomputeContactActivity(
       id: true,
       ownerId: true,
       cadenceDays: true,
+      isPartner: true,
       snoozedUntil: true,
       createdAt: true,
       lastInteractionAt: true,
@@ -87,7 +89,11 @@ export async function recomputeContactActivity(
   for (const contact of contacts) {
     const lastInteractionAt = lastByContact.get(contact.id) ?? null;
     const nextTouchAt = computeNextTouchAt({
-      cadenceDays: contact.cadenceDays,
+      // A partner is never due. Ignored here
+      // rather than cleared, because every overdue list, count and reminder
+      // reads `nextTouchAt`, and the cadence is there to come back to if they
+      // stop being your partner.
+      cadenceDays: contact.isPartner ? null : contact.cadenceDays,
       lastInteractionAt,
       snoozedUntil: contact.snoozedUntil,
       createdAt: contact.createdAt,
@@ -125,6 +131,40 @@ async function ownerTimezones(tx: Tx, ownerIds: string[]): Promise<Map<string, s
     select: { userId: true, timezone: true },
   });
   return new Map(rows.map((row) => [row.userId, row.timezone]));
+}
+
+/**
+ * Bring contacts up to date with an interaction whose time has come since
+ * their activity was last worked out.
+ *
+ * `recomputeContactActivity` leaves out anything still in the future when it
+ * runs, and it runs when something is written. Nothing is written when the
+ * moment arrives, so a lunch logged the day before never counted at all: the
+ * person stayed on the overdue list after it, until some unrelated save
+ * recomputed them. Quick add did the same to anything logged before noon.
+ *
+ * Found by what is stale, not by a time window, so rows stranded before this
+ * existed are picked up on the first pass, and a pass that is missed or run
+ * twice changes nothing. A stored last contact is never earlier than the
+ * newest start that has passed, so every contact found here is wrong and none
+ * is found again once recomputed.
+ *
+ * Starts only. A trip beginning while an earlier one still counts is not
+ * visible from its start, which is why `refreshStartedSpans` compares ends.
+ *
+ * Called from the hourly scheduler; returns how many contacts were stale.
+ */
+export async function refreshStartedInteractions(tx: Tx, now: Date = new Date()): Promise<number> {
+  const stale = await tx.$queryRaw<Array<{ contactId: string }>>`
+    SELECT DISTINCT ip.contactId AS contactId
+    FROM Interaction i
+    JOIN InteractionParticipant ip ON ip.interactionId = i.id
+    JOIN Contact c ON c.id = ip.contactId
+    WHERE i.occurredAt <= ${now}
+      AND (c.lastInteractionAt IS NULL OR c.lastInteractionAt < i.occurredAt)
+  `;
+  await recomputeContactActivity(tx, stale.map((row) => row.contactId), now);
+  return stale.length;
 }
 
 /**
@@ -213,6 +253,47 @@ export async function refreshStartedSpans(tx: Tx, now: Date = new Date()): Promi
  * its local day; two days clears that in every timezone, on a 25-hour day too.
  */
 const LEGACY_REPAIR_MARGIN_MS = 2 * 86_400_000;
+
+/**
+ * Bring back people an earlier snooze rule pushed out too far.
+ *
+ * `computeNextTouchAt` used to restart the whole cadence when a snooze ended,
+ * so a contact snoozed before that was corrected has a reminder stored a full
+ * cadence late, and nothing would move it until some unrelated save recomputed
+ * them. The old rule leaves a fingerprint: a stored reminder exactly one
+ * cadence after the end of the snooze.
+ *
+ * Only reminders more than `LEGACY_REPAIR_MARGIN_MS` off are moved, for the
+ * reason given on `refreshStartedSpans`: the delivery key is the full
+ * timestamp, so moving one that has gone out would send it again.
+ *
+ * Safe to run at every boot, which also covers a restored older dump: a
+ * contact recomputed under the current rule no longer matches, except where
+ * both rules agree and there is nothing to change. Returns how many reminders
+ * actually moved.
+ */
+export async function repairSnoozedReminders(tx: Tx, now: Date = new Date()): Promise<number> {
+  const farOff = new Date(now.getTime() + LEGACY_REPAIR_MARGIN_MS);
+  const stale = await tx.$queryRaw<Array<{ id: string; nextTouchAt: Date }>>`
+    SELECT id, nextTouchAt
+    FROM Contact
+    WHERE snoozedUntil IS NOT NULL
+      AND cadenceDays > 0
+      AND nextTouchAt > ${farOff}
+      AND nextTouchAt = DATE_ADD(snoozedUntil, INTERVAL cadenceDays DAY)
+  `;
+  if (stale.length === 0) return 0;
+
+  const ids = stale.map((row) => row.id);
+  await recomputeContactActivity(tx, ids, now);
+
+  const before = new Map(stale.map((row) => [row.id, new Date(row.nextTouchAt)]));
+  const after = await tx.contact.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, nextTouchAt: true },
+  });
+  return after.filter((row) => !sameInstant(before.get(row.id), row.nextTouchAt)).length;
+}
 
 /** Every contact who took part in the given interactions. */
 export async function participantsOf(tx: Tx, interactionIds: string[]): Promise<string[]> {

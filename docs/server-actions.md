@@ -97,7 +97,16 @@ and explicitly exclude the current token hash.
 ### Contacts — `actions/contacts.ts`
 
 `createContact`, `updateContact`, `updateContactBirthday`, `patchContact`,
-`snoozeContact`, `deleteContact`, `setContactArchived`.
+`snoozeContact`, `setPartner`, `deleteContact`, `setContactArchived`,
+`searchPeople`.
+
+`searchPeople` reads only. It is the People page's search, offered in the list
+beside a person: same fields, same privacy filter, input cut at 100 characters
+and at most 30 rows back, with the uncapped total beside them.
+
+`setPartner` recomputes the contact's activity in the same transaction. A
+partner's `nextTouchAt` is always null; `cadenceDays` is kept, so unmarking
+them brings their old reminder back.
 
 `deleteContact` sweeps the contact's `CustomFieldValue` rows explicitly —
 `entityId` is not a foreign key, so nothing cascades. In the same transaction it
@@ -191,11 +200,11 @@ with nothing hiding them.
 | Significant moments (`LifeEvent`) | `createLifeEvent`, `updateLifeEvent`, `deleteLifeEvent` |
 | Going on in their life (`Happening`) | `createHappening`, `updateHappening`, `acknowledgeHappening`, `deleteHappening` |
 | Ideas | `createIdea`, `updateIdea`, `setIdeaStatus`, `deleteIdea` |
-| People in their life (`Associate`) | `createAssociate`, `updateAssociate`, `linkAssociate`, `updateAssociateLink`, `unlinkAssociate`, `mergeAssociates`, `promoteAssociate`, `deleteAssociate` |
+| People in their life (`Associate`) | `createAssociate`, `updateAssociate`, `updateAssociateDetails`, `linkAssociate`, `updateAssociateLink`, `unlinkAssociate`, `mergeAssociates`, `promoteAssociate`, `deleteAssociate` |
 | What you know about them (`AssociateNote`) | `createAssociateNote`, `updateAssociateNote`, `deleteAssociateNote` |
 | Plans | `createPlan`, `updatePlan`, `schedulePlan`, `completePlan`, `setPlanStatus`, `setPlanChecklistItem`, `deletePlan` |
 | Tasks | `createTask`, `updateTask`, `setTaskDone`, `deleteTask` |
-| Gifts | `createGift`, `updateGift`, `deleteGift` |
+| Gifts | `createGift`, `updateGift`, `setGiftStatus`, `deleteGift` |
 | Debts | `createDebt`, `updateDebt`, `settleDebt`, `deleteDebt` |
 | Dietary needs | `createDietaryNeed`, `updateDietaryNeed`, `deleteDietaryNeed`, `updateAllergyStatus` |
 | Relationships | `createRelationship`, `updateRelationship`, `deleteRelationship` |
@@ -207,7 +216,9 @@ from the contact whose page it was written on. `updateAssociate` reads the name
 and privacy marker from the form, and the wording of one link when it carries a
 `contactId`; `updateAssociateLink` changes only the wording, for the
 associate's own page, where a form about one link does not carry the name and
-would otherwise clear it. `unlinkAssociate` deletes the associate with its last
+would otherwise clear it. `updateAssociateDetails` replaces the job, birthday,
+place, phone and the rest as one form, and is separate for the same reason: the
+forms that correct a name do not carry them. `unlinkAssociate` deletes the associate with its last
 link. A note's `heardFromContactId` must be a visible contact the associate is
 linked to — except that an edit may keep the source it already has.
 
@@ -217,7 +228,10 @@ tab while another promotes either lands first and is copied, or waits and is
 refused, rather than landing on the entry after the copy.
 
 `promoteAssociate` is the one action here that creates a `Contact`. It runs
-in a transaction that creates the person, claims the entry, copies every note
+in a transaction that creates the person with the entry's details in the
+profile's own fields (the phone and email as `ContactMethod` rows, filed under
+the `mobile` and `email` terms, or untyped if the account deleted them), claims
+the entry, copies every note
 onto the person as a fact (each still saying who it was heard from, private
 where its source is), and writes both halves of the reciprocal `Relationship`
 to the contact named by `contactId` — or to the only visible link, when there
@@ -494,6 +508,12 @@ exceptions each keep a state change out of a text correction: `updateGift` falls
 the stored status, `updateDebt` never touches `settledOn`, and `updateTask`
 never touches `completedAt`.
 
+`setGiftStatus` is what the one-tap Bought and Given buttons call. It writes the
+status and, when a gift is given with no day recorded, today in the account's
+timezone; nothing else on the row is sent, so a tap cannot overwrite a
+correction made in another tab. Its optional third argument puts back the day a
+gift had before, which is how the button's Undo works.
+
 **The privacy marker is not freely writable.** `updateFact` and `updateDebt`
 scope their lookup through the privacy where-fragment, so a private row is out
 of reach while the lock is closed rather than merely hidden, and they refuse a
@@ -534,6 +554,13 @@ since the participant rows cascade with it — as `updateDateEntry` does.
 Create and update validate and persist the nullable `wouldDoAgain` and
 `nextTimeNotes` retrospective fields. Saved-plan preparation notes are shown as
 context and are never silently copied into that private retrospective.
+A `planId` on `createDateEntry` is claimed before anything is written
+(`claimPlanForDate`), so a second tab or a replayed POST is refused with "already
+finished" instead of logging the evening twice. Where the dating layer is on
+screen, ticking off a plan that names someone opens this action's short form, so
+it becomes a date; everywhere else, `/ideas` included, `completePlan` still files
+a hangout. `completePlan` takes an optional `isPrivate`, so saving as a hangout
+from that form keeps the choice to hide it.
 `markAsRomantic` and `convertToFriend` are mirrors, and each sets nothing but
 the one flag the pipeline reads: `convertToFriend` clears `isRomantic` and keeps
 the profile, dates, flags and notes, and `markAsRomantic` sets it again without

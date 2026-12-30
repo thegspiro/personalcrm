@@ -19,7 +19,7 @@ import {
   calendarDateInTz,
   plainDateKey,
   plainDateToDb,
-  zonedStartOfDay,
+  instantForDay,
   parsePlainDate,
 } from "@/lib/dates";
 import { resolveEndsOn } from "@/lib/interaction-span";
@@ -231,9 +231,8 @@ export async function confirmQuickAdd(form: FormData): Promise<ActionResult<{ id
     if (!type) return fail("Unknown interaction type.");
   }
 
-  // Noon in the account's zone: a quick add carries a day, not a time, and
-  // midnight sits close enough to a boundary to land on the wrong date.
-  const occurredAt = new Date(zonedStartOfDay(parsedDate, timezone).getTime() + 12 * 3_600_000);
+  // A quick add carries a day, not a time.
+  const occurredAt = instantForDay(parsedDate, timezone);
   const ends = resolveEndsOn(str(form, "endsOn"), occurredAt, timezone);
   if (!ends.ok) return fail(ends.error);
 
