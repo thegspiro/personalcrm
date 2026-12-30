@@ -786,11 +786,32 @@ model Fact {
 /// is a different fact from being someone your contact knows and you do not
 /// track, and one schema should not use one word for both.
 model Associate {
-  id                String   @id @default(cuid())
-  ownerId           String
-  name              String   @db.VarChar(191)
-  /// Hidden everywhere until the privacy lock is opened. Covers every link and
-  /// note beneath it: neither carries a marker of its own.
+  id      String @id @default(cuid())
+  ownerId String
+  name    String @db.VarChar(191)
+
+  /// What you know about them that has a field of its own on a contact, so it
+  /// can be filled in before they are one and lands in the same place if they
+  /// ever become one. All optional, and deliberately without a source: unlike
+  /// a note, none of these says who told you, so they are shown on the
+  /// associate's own page and the roll-up, never on a friend's page.
+  nickname           String?       @db.VarChar(120)
+  pronouns           String?       @db.VarChar(48)
+  birthDate          DateTime?     @db.Date
+  birthDatePrecision DatePrecision @default(DAY)
+  occupation         String?       @db.VarChar(191)
+  employer           String?       @db.VarChar(191)
+  city               String?       @db.VarChar(120)
+  region             String?       @db.VarChar(120)
+  country            String?       @db.VarChar(120)
+  /// One of each rather than a `ContactMethod` table of their own: someone you
+  /// do not keep in touch with has a number, not a set of them. Promotion turns
+  /// each into a `ContactMethod`, typed by the taxonomy.
+  phone              String?       @db.VarChar(255)
+  email              String?       @db.VarChar(255)
+
+  /// Hidden everywhere until the privacy lock is opened. Covers the details
+  /// above and every link and note beneath it: none carries its own marker.
   isPrivate         Boolean  @default(false)
   /// The Contact this entry became, once promoted.
   ///

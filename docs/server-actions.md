@@ -191,7 +191,7 @@ with nothing hiding them.
 | Significant moments (`LifeEvent`) | `createLifeEvent`, `updateLifeEvent`, `deleteLifeEvent` |
 | Going on in their life (`Happening`) | `createHappening`, `updateHappening`, `acknowledgeHappening`, `deleteHappening` |
 | Ideas | `createIdea`, `updateIdea`, `setIdeaStatus`, `deleteIdea` |
-| People in their life (`Associate`) | `createAssociate`, `updateAssociate`, `linkAssociate`, `updateAssociateLink`, `unlinkAssociate`, `mergeAssociates`, `promoteAssociate`, `deleteAssociate` |
+| People in their life (`Associate`) | `createAssociate`, `updateAssociate`, `updateAssociateDetails`, `linkAssociate`, `updateAssociateLink`, `unlinkAssociate`, `mergeAssociates`, `promoteAssociate`, `deleteAssociate` |
 | What you know about them (`AssociateNote`) | `createAssociateNote`, `updateAssociateNote`, `deleteAssociateNote` |
 | Plans | `createPlan`, `updatePlan`, `schedulePlan`, `completePlan`, `setPlanStatus`, `setPlanChecklistItem`, `deletePlan` |
 | Tasks | `createTask`, `updateTask`, `setTaskDone`, `deleteTask` |
@@ -207,7 +207,9 @@ from the contact whose page it was written on. `updateAssociate` reads the name
 and privacy marker from the form, and the wording of one link when it carries a
 `contactId`; `updateAssociateLink` changes only the wording, for the
 associate's own page, where a form about one link does not carry the name and
-would otherwise clear it. `unlinkAssociate` deletes the associate with its last
+would otherwise clear it. `updateAssociateDetails` replaces the job, birthday,
+place, phone and the rest as one form, and is separate for the same reason: the
+forms that correct a name do not carry them. `unlinkAssociate` deletes the associate with its last
 link. A note's `heardFromContactId` must be a visible contact the associate is
 linked to — except that an edit may keep the source it already has.
 
@@ -217,7 +219,10 @@ tab while another promotes either lands first and is copied, or waits and is
 refused, rather than landing on the entry after the copy.
 
 `promoteAssociate` is the one action here that creates a `Contact`. It runs
-in a transaction that creates the person, claims the entry, copies every note
+in a transaction that creates the person with the entry's details in the
+profile's own fields (the phone and email as `ContactMethod` rows, filed under
+the `mobile` and `email` terms, or untyped if the account deleted them), claims
+the entry, copies every note
 onto the person as a fact (each still saying who it was heard from, private
 where its source is), and writes both halves of the reciprocal `Relationship`
 to the contact named by `contactId` — or to the only visible link, when there

@@ -1,5 +1,7 @@
 import "server-only";
 import type { Prisma } from "@prisma/client";
+import { mergeAssociateDetails, type AssociateDetails } from "@/lib/associate-details";
+import { plainDateFromDb, plainDateToDb } from "@/lib/dates";
 
 type Tx = Prisma.TransactionClient;
 
@@ -100,6 +102,40 @@ export async function moveAssociateLinks(
   }
 }
 
+/** The columns behind `AssociateDetails`, for any read that needs them. */
+export const ASSOCIATE_DETAIL_SELECT = {
+  nickname: true,
+  pronouns: true,
+  birthDate: true,
+  birthDatePrecision: true,
+  occupation: true,
+  employer: true,
+  city: true,
+  region: true,
+  country: true,
+  phone: true,
+  email: true,
+} as const satisfies Prisma.AssociateSelect;
+
+/** Only the details, whatever else the row was read with. */
+export function toAssociateDetails(
+  row: Prisma.AssociateGetPayload<{ select: typeof ASSOCIATE_DETAIL_SELECT }>,
+): AssociateDetails {
+  return {
+    nickname: row.nickname,
+    pronouns: row.pronouns,
+    birthDate: row.birthDate ? plainDateFromDb(row.birthDate) : null,
+    birthDatePrecision: row.birthDatePrecision,
+    occupation: row.occupation,
+    employer: row.employer,
+    city: row.city,
+    region: row.region,
+    country: row.country,
+    phone: row.phone,
+    email: row.email,
+  };
+}
+
 export type AssociateMergeRefusal = "not-found" | "same-associate" | "both-promoted";
 
 /**
@@ -108,7 +144,8 @@ export type AssociateMergeRefusal = "not-found" | "same-associate" | "both-promo
  * Everything the dropped entry carried survives on the kept one — its links
  * (merged as `moveAssociateLinks` merges them, the kept wording winning), every
  * note with its source intact, and the promotion pointer when only the dropped
- * entry had one. Only the duplicate row itself goes.
+ * entry had one. Details fill the kept entry's gaps, and one the two disagree
+ * on is kept as a note. Only the duplicate row itself goes.
  *
  * Refuses when both were promoted into *different* people: picking one would
  * silently un-track the other, and that is a contact merge, not this.
@@ -183,9 +220,39 @@ export async function mergeAssociateInto(
     data: { associateId: keepId },
   });
 
+  // Read after the lock above, so an edit saved in another tab is either
+  // already here or waiting for this to finish.
+  const [keepDetails, dropDetails] = await Promise.all([
+    tx.associate.findFirstOrThrow({
+      where: { ownerId, id: keepId },
+      select: ASSOCIATE_DETAIL_SELECT,
+    }),
+    tx.associate.findFirstOrThrow({
+      where: { ownerId, id: dropId },
+      select: ASSOCIATE_DETAIL_SELECT,
+    }),
+  ]);
+  const { details, displaced } = mergeAssociateDetails(
+    toAssociateDetails(keepDetails),
+    toAssociateDetails(dropDetails),
+  );
+  if (displaced.length > 0) {
+    // No source, because a detail never recorded one.
+    await tx.associateNote.createMany({
+      data: displaced.map((content) => ({
+        ownerId,
+        associateId: keepId,
+        kind: "DETAIL" as const,
+        content,
+      })),
+    });
+  }
+
   await tx.associate.update({
     where: { id: keepId },
     data: {
+      ...details,
+      birthDate: details.birthDate ? plainDateToDb(details.birthDate) : null,
       isPrivate: Boolean(keep.isPrivate) || Boolean(drop.isPrivate),
       promotedContactId: keep.promotedContactId ?? drop.promotedContactId,
     },
