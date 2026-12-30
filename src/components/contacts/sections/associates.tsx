@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Input, Textarea } from "@/components/ui/input";
 import { Field } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
 import { SubmitButton } from "@/components/form/submit-button";
 import { TermChips, type TermOption } from "@/components/form/term-select";
 import { SectionCard, SectionEmpty, SectionRow } from "../section-card";
@@ -24,6 +25,8 @@ export interface AssociateItem {
   /** How this contact knows them. */
   howTheyKnow: string | null;
   isPrivate: boolean;
+  /** Whether their own page has anything filled in beyond notes. */
+  hasDetails: boolean;
   /** True whenever the entry has been promoted, even when the person is withheld. */
   isPromoted: boolean;
   /** The person it became. Null when unpromoted, or private while locked. */
@@ -368,7 +371,7 @@ export function AssociatesSection({
                     allowEmpty={false}
                   />
                   <p className="text-xs text-muted-foreground">
-                    Everything noted about them is copied onto their profile.
+                    Everything you know about them is copied onto their profile.
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <SubmitButton size="sm">Track them</SubmitButton>
@@ -382,21 +385,36 @@ export function AssociatesSection({
                   </div>
                 </form>
               ) : (
-                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-                  <button
+                // Real buttons rather than small grey links: these are how
+                // anything after the first note gets written down, and as
+                // links they read as captions and were missed.
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-11 sm:h-8"
                     onClick={() => setNoting(entry.id)}
-                    className="text-xs text-muted-foreground underline-offset-2 hover:underline"
                   >
                     Add a note
-                  </button>
-                  <button
+                  </Button>
+                  <Button asChild variant="outline" size="sm" className="h-11 sm:h-8">
+                    <Link
+                      href={`/people/friends/${entry.id}`}
+                      aria-label={`${entry.hasDetails ? "See" : "Add"} details for ${entry.name}`}
+                    >
+                      {entry.hasDetails ? "See details" : "Add details"}
+                    </Link>
+                  </Button>
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-11 sm:h-8"
                     onClick={() => setPromoting(entry.id)}
-                    className="text-xs text-muted-foreground underline-offset-2 hover:underline"
                   >
                     Track as a person
-                  </button>
+                  </Button>
                 </div>
               )}
             </SectionRow>

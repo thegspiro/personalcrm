@@ -263,6 +263,55 @@ test("news heard over a logged conversation lands on that friend and the person"
   await expect(known.getByText(new RegExp(`at ${title}`))).toBeVisible();
 });
 
+test("a friend of a friend can hold several notes and details, which become their profile", async ({
+  page,
+}) => {
+  await ensureSignedIn(page);
+  const name = `Nadia${suffix().replace(/[^a-z0-9]/gi, "")}`;
+
+  await page.goto(personUrl);
+  const people = section(page, "People in their life");
+  await people.getByRole("button", { name: "Add someone" }).click();
+  await people.getByLabel("Their name").fill(name);
+  await people.getByRole("button", { name: "Add", exact: true }).click();
+  await people.getByRole("link", { name: `Add details for ${name}` }).click();
+  await expect(page.getByRole("heading", { name, level: 2 })).toBeVisible();
+
+  const known = section(page, "What you know");
+  for (const note of ["Moving house soon.", "Training for a marathon."]) {
+    await known.getByRole("button", { name: "Add a note" }).click();
+    await known.getByLabel("What do you know?").fill(note);
+    await known.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(known.getByText(note)).toBeVisible();
+  }
+
+  const details = page.locator("#details");
+  await details.getByRole("button", { name: "Add details" }).click();
+  await details.getByLabel("Job").fill("Nurse");
+  await details.getByLabel("City").fill("Austin");
+  await details.getByLabel("Phone").fill("555 0100");
+  await details.getByRole("button", { name: "Save details" }).click();
+  await expect(details.getByRole("button", { name: "Edit details" })).toBeVisible();
+  await expect(details.getByText("Nurse")).toBeVisible();
+  await expect(details.getByRole("link", { name: "555 0100" })).toHaveAttribute("href", "tel:5550100");
+
+  // Nothing here may push a phone sideways.
+  const sideways = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(sideways).toBeLessThanOrEqual(0);
+
+  const track = section(page, "Track as a person");
+  await track.getByRole("button", { name: "Track as a person" }).click();
+  await track.getByRole("button", { name: "Friend", exact: true }).click();
+  await track.getByRole("button", { name: "Track them" }).click();
+
+  await expect(page).toHaveURL(/\/people\/(?!friends)[a-z0-9]+$/);
+  await expect(page.getByText(/Nurse · Austin/).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /555 0100/ }).first()).toBeVisible();
+  await expect(page.getByText(/Training for a marathon\./).first()).toBeVisible();
+});
+
 test("two entries for one person can be merged on their page", async ({ page }) => {
   await ensureSignedIn(page);
   const tag = suffix().replace(/[^a-z0-9]/gi, "");
