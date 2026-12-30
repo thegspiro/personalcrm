@@ -536,11 +536,13 @@ happened yet. Once it *has* started, `recomputeContactActivity` counts the
 in 24-hour blocks cannot cross midnight on a day the clocks change — so the cadence runs from when you
 parted rather than from when you set off — including while the trip is still
 under way, when that instant is in the future. An interaction that has not
-started is excluded exactly as before, whatever its end. Nothing is written on
-the morning a trip logged ahead of time begins, so the hourly scheduler calls
-`refreshStartedSpans` before each delivery pass to bring those contacts up to
-date; it is found by staleness, not by a time window, so a missed or repeated
-pass changes nothing.
+started is excluded exactly as before, whatever its end.
+
+**Something logged ahead counts once its time comes.** Nothing is written at
+that moment, so the hourly scheduler brings those contacts up to date before
+each delivery pass: `refreshStartedInteractions` for any start that has passed,
+then `refreshStartedSpans` for end days. Both find contacts by staleness, not by
+a time window, so a missed or repeated pass changes nothing.
 
 `endsOn` is deliberately not derived from `durationMinutes`, and the two are
 independent: a duration nobody entered as an end date is not one.
