@@ -122,11 +122,17 @@ function LogDateForm({
     if (await run(() => createDateEntry(form), "Date logged")) close();
   }
 
-  async function hangout() {
+  async function hangout(entered: FormData) {
     if (!plan || asHangout) return;
     setAsHangout(true);
     const form = new FormData();
     form.set("id", plan.id);
+    // What a hangout has room for. The privacy choice above all: dropping it
+    // would leave visible something just marked to be hidden.
+    for (const name of ["occurredAt", "notes", "isPrivate"]) {
+      const value = entered.get(name);
+      if (value) form.set(name, value);
+    }
     if (await run(() => completePlan(form), "Marked done")) close();
     else setAsHangout(false);
   }
@@ -217,10 +223,16 @@ function LogDateForm({
           <button
             type="button"
             disabled={asHangout}
-            onClick={() => void hangout()}
-            className="min-h-11 text-left text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50"
+            onClick={(event) => {
+              const form = event.currentTarget.form;
+              if (form) void hangout(new FormData(form));
+            }}
+            className="group grid min-h-11 content-center text-left text-sm text-muted-foreground hover:text-foreground disabled:opacity-50"
           >
-            Not a date? Save it as a hangout instead
+            <span className="underline-offset-2 group-hover:underline">
+              Not a date? Save it as a hangout instead
+            </span>
+            <span className="text-xs">Keeps the time, your notes and the privacy choice.</span>
           </button>
         ) : null}
       </SheetBody>

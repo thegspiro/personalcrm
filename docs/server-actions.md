@@ -539,7 +539,8 @@ A `planId` on `createDateEntry` is claimed before anything is written
 finished" instead of logging the evening twice. Where the dating layer is on
 screen, ticking off a plan that names someone opens this action's short form, so
 it becomes a date; everywhere else, `/ideas` included, `completePlan` still files
-a hangout.
+a hangout. `completePlan` takes an optional `isPrivate`, so saving as a hangout
+from that form keeps the choice to hide it.
 `markAsRomantic` and `convertToFriend` are mirrors, and each sets nothing but
 the one flag the pipeline reads: `convertToFriend` clears `isRomantic` and keeps
 the profile, dates, flags and notes, and `markAsRomantic` sets it again without

@@ -19,6 +19,7 @@ vi.mock("@/server/privacy/lock", () => ({
 }));
 
 const { createDateEntry } = await import("@/server/actions/dating");
+const { completePlan } = await import("@/server/actions/details");
 const { getDatingOutlook, listOpenDateIdeas, listPatternDates, recallForContacts } = await import(
   "@/server/queries/dating-outlook"
 );
@@ -86,6 +87,40 @@ describe.skipIf(!hasTestDatabase)("the dating page's outlook", () => {
     expect(outlook.unlogged.map((item) => item.title)).toEqual(["Drinks at seven", "Last week"]);
   });
 
+  it("keeps a plan that runs past midnight in Coming up until it ends", async () => {
+    const robin = await person("Robin");
+    await plan(robin.id, "Late one", {
+      plannedFor: day("2026-12-28"),
+      plannedStartMinute: 23 * 60,
+      plannedDurationMinutes: 180,
+    });
+    const at = async (iso: string) => {
+      const outlook = await getDatingOutlook(ownerId, ZONE, new Date(iso));
+      return [outlook.upcoming.length, outlook.unlogged.length];
+    };
+    // 12:30 AM on the 29th in New York, then 2 AM, when it finishes.
+    expect(await at("2026-12-29T05:30:00.000Z")).toEqual([1, 0]);
+    expect(await at("2026-12-29T07:00:00.000Z")).toEqual([0, 1]);
+  });
+
+  it("keeps the privacy choice, notes and time of a plan saved as a hangout", async () => {
+    const robin = await person("Robin");
+    const row = await plan(robin.id, "Drinks", { plannedFor: day("2026-06-01") });
+    const result = await completePlan(
+      actionForm({
+        id: row.id,
+        isPrivate: "true",
+        notes: "Just us.",
+        occurredAt: "2026-06-01T20:00",
+      }),
+    );
+    expect(result.ok).toBe(true);
+    const [outing] = await prisma.interaction.findMany({ where: { ownerId } });
+    expect(outing).toMatchObject({ isPrivate: true, notes: "Just us." });
+    expect(outing!.occurredAt.toISOString()).toBe("2026-06-02T00:00:00.000Z");
+    expect(await prisma.dateEntry.count({ where: { ownerId } })).toBe(0);
+  });
+
   it("is only about people being dated, and only this account's", async () => {
     const friend = await person("Friend", { isRomantic: false });
     const archived = await person("Archived", { isArchived: true });
@@ -141,6 +176,15 @@ describe.skipIf(!hasTestDatabase)("the dating page's outlook", () => {
       ["logged", "Date at Not yet"],
     ]);
     expect(await listPatternDates(ownerId, NOW)).toHaveLength(3);
+  });
+
+  it("takes the one entered later when two dates share a minute", async () => {
+    const robin = await person("Robin");
+    const at = new Date("2026-12-20T03:00:00.000Z");
+    await date(robin.id, at, { venue: "First", createdAt: new Date("2026-12-20T04:00:00.000Z") });
+    await date(robin.id, at, { venue: "Second", createdAt: new Date("2026-12-20T04:00:09.000Z") });
+    const recall = await recallForContacts(ownerId, [robin.id], ZONE, NOW);
+    expect(recall.get(robin.id)?.last.venue).toBe("Second");
   });
 
   it("keeps learning from someone who is now a friend", async () => {

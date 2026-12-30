@@ -24,7 +24,7 @@ import { PlansFilter } from "@/components/plans/plans-filter";
 import { PlansSection } from "@/components/plans/plans-section";
 import { ListCapNotice } from "@/components/ui/list-cap-notice";
 import { applyCap } from "@/lib/list-cap";
-import { calendarDateInTz, plainDateFromDb, plainDateKey } from "@/lib/dates";
+import { calendarDateInTz, diffPlainDays, plainDateFromDb } from "@/lib/dates";
 import { activityForPlanCategory, dayLabel, nextStep } from "@/lib/dating-outlook";
 import { formatPlanTime } from "@/lib/plan-time";
 import { readReminderPolicy } from "@/lib/reminders";
@@ -118,7 +118,7 @@ export default async function DatingPage({
   const outlookView = ({ categorySlug, ...item }: OutlookItem): OutlookView => ({
     ...item,
     when: whenLabel({ categorySlug, ...item }),
-    isToday: plainDateKey(item.day) === plainDateKey(today),
+    hasStarted: diffPlainDays(item.day, today) >= 0,
     activityTypeId: activityForPlanCategory(categorySlug, activityTypes),
     ...(isNextWith(item)
       ? {

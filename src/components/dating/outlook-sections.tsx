@@ -23,7 +23,8 @@ export interface OutlookView {
   startMinute: number | null;
   /** "Tomorrow · 7:30 PM", worded on the server in the account's timezone. */
   when: string;
-  isToday: boolean;
+  /** Its day is here, so it can be written up. */
+  hasStarted: boolean;
   location: string | null;
   mapHref: string | null;
   notes: string | null;
@@ -193,9 +194,9 @@ export function OutlookSections({
                 {item.askAbout ? (
                   <AskAboutOnPlan firstName={item.contact.firstName} askAbout={item.askAbout} />
                 ) : null}
-                {/* Only today's. A plan with no time cannot say it is over, so
+                {/* Only once its day is here. A plan with no time cannot say it is over, so
                     the way to write it up has to be here as well. */}
-                {item.kind === "plan" && item.isToday ? (
+                {item.kind === "plan" && item.hasStarted ? (
                   <Button
                     type="button"
                     variant="outline"

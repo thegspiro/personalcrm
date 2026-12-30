@@ -9,6 +9,7 @@ import {
 import {
   addPlainDays,
   calendarDateInTz,
+  diffPlainDays,
   plainDateFromDb,
   plainDateToDb,
   zonedMinuteOfDay,
@@ -151,17 +152,20 @@ export async function getDatingOutlook(
     ];
   };
 
-  // Today's plans are over only when they say when they started. One with no
-  // time could still be this evening, so it stays in what is coming.
+  // A timed plan is over when it ends, which can be after midnight: drinks at
+  // eleven last night may still be going. One with no time is over once its day
+  // is, because until then it could still be this evening.
   const isOver = (plan: (typeof current)[number]): boolean => {
-    if (!plan.plannedFor || plan.plannedStartMinute === null) return false;
-    const start = planInstant(plainDateFromDb(plan.plannedFor), plan.plannedStartMinute, timezone);
+    if (!plan.plannedFor) return false;
+    const day = plainDateFromDb(plan.plannedFor);
+    if (plan.plannedStartMinute === null) return diffPlainDays(day, today) > 0;
+    const start = planInstant(day, plan.plannedStartMinute, timezone);
     const minutes = plan.plannedDurationMinutes ?? DEFAULT_PLAN_MINUTES;
     return start.getTime() + minutes * 60_000 <= now.getTime();
   };
 
   const upcoming = [
-    ...current.filter((plan) => !isOver(plan)).flatMap(fromPlan),
+    ...[...past, ...current].filter((plan) => !isOver(plan)).flatMap(fromPlan),
     ...logged.map((entry): OutlookItem => ({
       id: entry.interaction.id,
       kind: "logged",
@@ -184,7 +188,7 @@ export async function getDatingOutlook(
 
   return {
     upcoming,
-    unlogged: [...current.filter(isOver).reverse(), ...past].flatMap(fromPlan),
+    unlogged: [...current.filter(isOver).reverse(), ...past.filter(isOver)].flatMap(fromPlan),
   };
 }
 
@@ -227,7 +231,9 @@ export async function recallForContacts(
       nextTimeNotes: true,
       interaction: { select: { occurredAt: true } },
     },
-    orderBy: { interaction: { occurredAt: "desc" } },
+    // Times are kept to the minute, so two written up together can tie. The one
+    // entered later is the later one.
+    orderBy: [{ interaction: { occurredAt: "desc" } }, { createdAt: "desc" }],
   });
 
   for (const row of rows) {

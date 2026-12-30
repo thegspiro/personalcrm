@@ -1,3 +1,4 @@
+import { PrismaClient } from "@prisma/client";
 import { expect, test } from "@playwright/test";
 import { createContact, ensureSignedIn } from "./helpers";
 
@@ -242,6 +243,40 @@ test("a planned date moves from Coming up to a logged date", async ({ page }) =>
   // A date on their page, not only a hangout in the timeline.
   await page.goto(contactUrl);
   await expect(page.getByText(/^Date 5/)).toBeVisible();
+});
+
+test("a plan saved as a hangout keeps the choice to hide it", async ({ page }) => {
+  await ensureSignedIn(page);
+  const name = personName();
+  const title = `Arcade ${STAMP}`;
+  await page.goto("/dating");
+
+  const card = page.locator("li").filter({ has: page.getByLabel(`Stage for ${name}`) });
+  await card.getByRole("button", { name: `Plan a date with ${name}` }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("What do you want to do?").fill(title);
+  await sheet.getByRole("button", { name: "Which day?" }).click();
+  await page.getByRole("button", { name: "Today", exact: true }).click();
+  await sheet.getByRole("button", { name: "Save plan" }).click();
+
+  const upcoming = page.getByRole("region", { name: "Coming up" });
+  const row = upcoming.getByRole("listitem").filter({ hasText: title });
+  await row.getByRole("button", { name: "Say how it went" }).click();
+  await sheet.getByText("Change when, where or what you did").click();
+  await sheet.getByLabel("Hide this behind the privacy lock").check();
+  await sheet.getByRole("button", { name: /Save it as a hangout/ }).click();
+  await expect(upcoming.getByText(title)).toHaveCount(0);
+
+  // Read from the database: nothing on screen marks a hidden interaction.
+  const prisma = new PrismaClient();
+  try {
+    const rows = await prisma.interaction.findMany({ where: { title } });
+    expect(rows.map((outing) => outing.isPrivate)).toEqual([true]);
+    // A stray private row switches offline caching off for every later spec.
+    await prisma.interaction.delete({ where: { id: rows[0]!.id } });
+  } finally {
+    await prisma.$disconnect();
+  }
 });
 
 test("the patterns page says how many rated dates it still needs", async ({ page }) => {
