@@ -52,7 +52,9 @@ export function GiftSteps({ gift }: { gift: GiftItem }) {
       occurredOn: gift.occurredOn ? plainDateKey(gift.occurredOn) : null,
     };
     if (await write(status)) {
-      toast.success(status === "GIVEN" ? `Given: ${gift.name}` : `Bought: ${gift.name}`, {
+      // The gift is not named: a toast stays up when the privacy lock closes,
+      // and a gift can give away who it is for.
+      toast.success(status === "GIVEN" ? "Marked given" : "Marked bought", {
         duration: 10_000,
         action: { label: "Undo", onClick: () => void write(before.status, before.occurredOn) },
       });
