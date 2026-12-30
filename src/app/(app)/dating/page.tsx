@@ -112,7 +112,7 @@ export default async function DatingPage({
 
   // What to remember is for the next time you see them, so a second date
   // further out does not repeat it.
-  const isNextWith = (item: OutlookItem) =>
+  const isNextWith = (item: Omit<OutlookItem, "categorySlug">) =>
     outlook.upcoming.find((other) => other.contact.id === item.contact.id)?.id === item.id;
 
   const outlookView = ({ categorySlug, ...item }: OutlookItem): OutlookView => ({
