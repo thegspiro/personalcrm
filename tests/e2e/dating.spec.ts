@@ -265,15 +265,21 @@ test("a plan saved as a hangout keeps the choice to hide it", async ({ page }) =
   await sheet.getByText("Change when, where or what you did").click();
   await sheet.getByLabel("Hide this behind the privacy lock").check();
   await sheet.getByRole("button", { name: /Save it as a hangout/ }).click();
+  await expect(sheet).toHaveCount(0);
   await expect(upcoming.getByText(title)).toHaveCount(0);
 
   // Read from the database: nothing on screen marks a hidden interaction.
   const prisma = new PrismaClient();
   try {
-    const rows = await prisma.interaction.findMany({ where: { title } });
-    expect(rows.map((outing) => outing.isPrivate)).toEqual([true]);
+    // Polled, so a slow save is waited for rather than read as a missing one.
+    await expect
+      .poll(async () => {
+        const rows = await prisma.interaction.findMany({ where: { title } });
+        return rows.map((outing) => outing.isPrivate);
+      })
+      .toEqual([true]);
     // A stray private row switches offline caching off for every later spec.
-    await prisma.interaction.delete({ where: { id: rows[0]!.id } });
+    await prisma.interaction.deleteMany({ where: { title } });
   } finally {
     await prisma.$disconnect();
   }
