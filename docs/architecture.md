@@ -132,6 +132,9 @@ is the only writer. It always recomputes from the full interaction history:
 - Deleting the most recent interaction must fall back to the one before it.
 - Future-dated interactions are excluded: a planned dinner is not something you
   have done.
+- A snooze holds the next reminder back until the day it ends and no further.
+  It does not restart the cadence. `repairSnoozedReminders` runs at boot to
+  correct reminders stored when it did.
 
 Every write path that touches interactions — including the dating date log and
 quick add — goes through it.
