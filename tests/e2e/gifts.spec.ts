@@ -17,6 +17,8 @@ test("a gift is added, bought and given from the Gifts page, and a slip can be u
   await page.goto("/gifts");
   await page.getByRole("button", { name: "Add a gift" }).click();
   const form = page.getByRole("region", { name: "Add a gift" });
+  // The list opens on twelve people; on a full account this one is further down.
+  await form.getByLabel("Search people").fill(person);
   await form.getByRole("button", { name: person }).click();
   await form.getByLabel("What is it?").fill(gift);
   await form.getByLabel("Link").fill("https://www.example.com/basket");
@@ -65,6 +67,7 @@ test("a stored link that is not a web address is never offered", async ({ page }
   await page.goto("/gifts");
   await page.getByRole("button", { name: "Add a gift" }).click();
   const form = page.getByRole("region", { name: "Add a gift" });
+  await form.getByLabel("Search people").fill(person);
   await form.getByRole("button", { name: person }).click();
   await form.getByLabel("What is it?").fill(gift);
   // The browser accepts this as a URL; it must still not become a link.
