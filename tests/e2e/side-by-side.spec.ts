@@ -164,6 +164,30 @@ test("Today puts someone due in front of you and moves on once logged", async ({
   await expect(next.getByLabel("Quick note")).toHaveValue("Said hello from Today");
 });
 
+test("undo on Today gives the note back on the person's own page too", async ({ page }) => {
+  await ensureSignedIn(page);
+  await createOverdue(page, `Undo ${test.info().project.name} ${STAMP}`);
+
+  await page.goto("/");
+  const next = page.getByRole("region", { name: "Next up" });
+  const link = next.getByRole("heading", { level: 3 }).getByRole("link");
+  const name = (await link.textContent())!;
+  const href = (await link.getAttribute("href"))!;
+  await next.getByLabel("Quick note").fill("Words worth keeping");
+  await next.getByRole("button", { name: "Log now" }).click();
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Logged." });
+  await expect(toast).toBeVisible();
+
+  // Through the app, not a reload, which would take the toast with it.
+  await page.locator(`a[href="${href}"]:visible`).first().click();
+  await expect(page.getByRole("heading", { level: 2, name })).toBeVisible();
+  const note = page.getByRole("form", { name: /^Quick log for/ }).getByLabel("Quick note");
+  await expect(note).toHaveValue("");
+
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await expect(note).toHaveValue("Words worth keeping");
+});
+
 test("the menu is the same five places, and Lists reaches the rest", async ({ page }) => {
   await ensureSignedIn(page);
   await page.goto("/");
