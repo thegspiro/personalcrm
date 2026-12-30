@@ -64,6 +64,8 @@ import { mapLinkFor } from "@/lib/locations";
 import { readLoveLanguages } from "@/lib/love-languages";
 import { readProfileLinks } from "@/lib/profile-links";
 import { NearbyPlaces } from "@/components/locations/nearby-places";
+import { getPartnerOverview } from "@/server/queries/partner";
+import { PartnerCard } from "@/components/partner/partner-card";
 import { listContactHappenings } from "@/server/queries/happenings";
 import {
   askAboutForContact,
@@ -129,6 +131,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
     associates,
     linkable,
     askAbout,
+    partner,
     pane,
   ] = await Promise.all([
     listTermsByKind(user.id, [
@@ -166,6 +169,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
     associatesForContact(user.id, id),
     linkableAssociates(user.id, id),
     askAboutForContact(user.id, id),
+    contact.isPartner ? getPartnerOverview(user.id, timezone, id) : Promise.resolve(null),
     getPeoplePane(user.id, timezone),
   ]);
 
@@ -321,6 +325,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
         </div>
 
         <div className="grid min-w-0 gap-3">
+          {partner ? <PartnerCard partner={partner} /> : null}
           <QuickLog
             contactId={contact.id}
             firstName={contact.firstName}
@@ -385,7 +390,8 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
             }))}
           />
 
-          <UpcomingDatesWidget dates={upcomingDates} />
+          {/* The partner card already opens with these. */}
+          {partner ? null : <UpcomingDatesWidget dates={upcomingDates} />}
           <MilestonesSummary milestones={milestones} />
           <SectionCard title="Timeline" icon="History" count={timeline.length}>
             {reciprocity.text ? (

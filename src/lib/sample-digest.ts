@@ -19,6 +19,7 @@ const SAMPLE_TODAY: PlainDate = { year: 2030, month: 6, day: 15 };
 
 const SAMPLE_ITEMS: DigestItem[] = [
   { kind: "IMPORTANT_DATE", label: "Anniversary", contactName: "Casey Example", date: { year: 2030, month: 6, day: 16 } },
+  { kind: "PARTNER", about: "ASK", title: "Job interview", contactName: "Casey Example", date: { year: 2030, month: 6, day: 15 } },
   { kind: "CADENCE", contactName: "Alex Example", date: { year: 2030, month: 6, day: 12 } },
   { kind: "CADENCE", contactName: "Morgan Example", date: { year: 2030, month: 6, day: 15 } },
   { kind: "TASK", title: "Send a thank-you note", contactName: "Jordan Example", date: { year: 2030, month: 6, day: 15 } },

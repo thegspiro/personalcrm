@@ -45,6 +45,9 @@ import {
   type SchedulingPolicy,
 } from "@/lib/reminder-schedule";
 import { formatPlanTime } from "@/lib/plan-time";
+import { followUpDueDate } from "@/lib/happenings";
+import { OUTING_LOOKAHEAD_DAYS, isOutingDay, pickOuting } from "@/lib/partner";
+import { happeningDatesOf } from "@/server/services/happenings";
 import {
   LEDGER_RETENTION_DAYS,
   MAX_DELIVERY_ATTEMPTS,
@@ -515,6 +518,70 @@ function digestTaskWhere(user: Pick<ScheduledUser, "id">, schedule: Schedule, th
   };
 }
 
+/**
+ * What the digest says about the person marked as your partner.
+ *
+ * They get no keep-in-touch reminder, so this is where they are remembered
+ * instead: something in their life finished yesterday, or, once a week, the two
+ * of you have nothing arranged and there is an idea saved. Digest lines only,
+ * never a reminder of their own.
+ *
+ * A happening whose follow-up is already on the task list is left out: the task
+ * says the same thing on the same day.
+ */
+async function partnerItemsForUser(
+  db: Db,
+  user: Pick<ScheduledUser, "id">,
+  schedule: Schedule,
+): Promise<DigestItem[]> {
+  const partners = await db.contact.findMany({
+    where: { ownerId: user.id, isPartner: true, ...visibleContact(schedule.locked) },
+    select: { id: true, firstName: true, lastName: true },
+    orderBy: { id: "asc" },
+  });
+  const items: DigestItem[] = [];
+  for (const partner of partners) {
+    const base = { kind: "PARTNER" as const, contactName: personName(partner), date: schedule.today };
+
+    const happenings = await db.happening.findMany({
+      where: {
+        ownerId: user.id,
+        contactId: partner.id,
+        followUpTaskId: null,
+        acknowledgedAt: null,
+        date: { lt: plainDateToDb(schedule.today) },
+      },
+      select: { title: true, date: true, precision: true, endDate: true, endPrecision: true },
+    });
+    for (const row of happenings) {
+      if (comparePlainDates(followUpDueDate(happeningDatesOf(row)), schedule.today) !== 0) continue;
+      items.push({ ...base, about: "ASK", title: row.title });
+    }
+
+    if (!isOutingDay(schedule.today)) continue;
+    const arranged = await db.plan.count({
+      where: {
+        ownerId: user.id,
+        contactId: partner.id,
+        status: "PLANNED",
+        plannedFor: {
+          gte: plainDateToDb(schedule.today),
+          lte: plainDateToDb(addPlainDays(schedule.today, OUTING_LOOKAHEAD_DAYS)),
+        },
+      },
+    });
+    if (arranged > 0) continue;
+    const ideas = await db.plan.findMany({
+      where: { ownerId: user.id, status: "OPEN", OR: [{ contactId: partner.id }, { contactId: null }] },
+      select: { title: true, contactId: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    const outing = pickOuting(ideas, partner.id, schedule.today);
+    if (outing) items.push({ ...base, about: "OUTING", title: outing.title });
+  }
+  return items;
+}
+
 /** Selects only fields that are permitted to leave the server in a digest. */
 async function digestItemsForUser(
   db: Db,
@@ -525,7 +592,7 @@ async function digestItemsForUser(
   dates: DateSource[],
 ): Promise<DigestItem[]> {
   const through = addPlainDays(schedule.today, DIGEST_LOOKAHEAD_DAYS);
-  const [cadence, tasks, plans] = await Promise.all([
+  const [cadence, tasks, plans, partner] = await Promise.all([
     db.contact.findMany({
       where: digestCadenceWhere(user, schedule, through),
       select: { firstName: true, lastName: true, nextTouchAt: true },
@@ -545,8 +612,9 @@ async function digestItemsForUser(
       },
       select: { title: true, plannedFor: true, contact: { select: { firstName: true, lastName: true } } },
     }),
+    partnerItemsForUser(db, user, schedule),
   ]);
-  const items: DigestItem[] = [];
+  const items: DigestItem[] = [...partner];
   // An important date enters the digest on the days its own reminder policy
   // would speak, not on a flat two-day window: a birthday a week out is worth
   // knowing about precisely because its policy says a week. The look-ahead

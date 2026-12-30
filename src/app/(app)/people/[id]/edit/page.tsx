@@ -68,6 +68,7 @@ export default async function EditContactPage({
           cadenceDays: contact.cadenceDays,
           isFavorite: contact.isFavorite,
           isRomantic: contact.isRomantic,
+          isPartner: contact.isPartner,
           avatarPath: contact.avatarPath,
           tagIds: contact.tags.map(({ tagId }) => tagId),
         }}
