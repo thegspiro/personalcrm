@@ -9,6 +9,7 @@
   form where every answer is optional.
 - **Each person shows their last date, their next one and a suggestion.** "Plan
   a date" and "Log a date" are on the card, so neither needs their page opened.
+  Your partner never gets a suggestion.
 - **Patterns.** A page comparing your ratings by what you did, where you went and
   how you met. It waits for five rated dates, and shows how many dates and people
   each average rests on.

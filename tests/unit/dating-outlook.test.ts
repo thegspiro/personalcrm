@@ -18,6 +18,7 @@ describe("dayLabel", () => {
 describe("nextStep", () => {
   const base: NextStepInput = {
     terminal: false,
+    isPartner: false,
     today: TODAY,
     lastContactDay: { year: 2026, month: 12, day: 28 },
     lastDate: { day: { year: 2026, month: 12, day: 28 }, wouldDoAgain: null },
@@ -31,6 +32,17 @@ describe("nextStep", () => {
     expect(nextStep({ ...again, hasUpcoming: true })).toBeNull();
     expect(nextStep({ ...again, hasUnlogged: true })).toBeNull();
     expect(nextStep(base)).toBeNull();
+  });
+
+  it("never prompts you to reach out to your partner", () => {
+    const partner = { ...base, isPartner: true };
+    expect(nextStep({ ...partner, lastDate: null })).toBeNull();
+    expect(nextStep({ ...partner, lastDate: { ...base.lastDate!, wouldDoAgain: true } })).toBeNull();
+    expect(nextStep({ ...partner, lastDate: { ...base.lastDate!, wouldDoAgain: false } })).toBeNull();
+    expect(nextStep({ ...partner, lastContactDay: { year: 2026, month: 11, day: 1 } })).toBeNull();
+    expect(
+      nextStep({ ...partner, lastDate: { day: { year: 2026, month: 11, day: 1 }, wouldDoAgain: null } }),
+    ).toBeNull();
   });
 
   it("offers the next one after a date worth repeating", () => {

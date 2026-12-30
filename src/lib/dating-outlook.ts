@@ -30,6 +30,8 @@ export function dayLabel(today: PlainDate, day: PlainDate): string {
 export interface NextStepInput {
   /** In a stage that means it is over. */
   terminal: boolean;
+  /** Your partner, who never gets a prompt to reach out. */
+  isPartner: boolean;
   today: PlainDate;
   lastContactDay: PlainDate | null;
   /** The most recent date that has happened, or null when there was none. */
@@ -45,11 +47,11 @@ export interface NextStepInput {
  *
  * Silence is the answer whenever something is already arranged, waiting to be
  * written up, or over: a prompt beside a date on Friday is noise, and one
- * beside an ex is worse.
+ * beside an ex is worse. A partner is never somebody to be reminded to call.
  */
 export function nextStep(input: NextStepInput): string | null {
-  const { terminal, today, lastContactDay, lastDate, hasUpcoming, hasUnlogged } = input;
-  if (terminal || hasUpcoming || hasUnlogged) return null;
+  const { terminal, isPartner, today, lastContactDay, lastDate, hasUpcoming, hasUnlogged } = input;
+  if (terminal || isPartner || hasUpcoming || hasUnlogged) return null;
 
   if (lastDate?.wouldDoAgain === true) return "You'd do the last one again. Plan another?";
 

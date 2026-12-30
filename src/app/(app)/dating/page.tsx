@@ -140,6 +140,7 @@ export default async function DatingPage({
       nextDateLabel: next ? `${whenLabel(next)} · ${next.title}` : null,
       nextStep: nextStep({
         terminal,
+        isPartner: person.isPartner,
         today,
         lastContactDay: person.lastInteractionAt
           ? calendarDateInTz(person.lastInteractionAt, timezone)
