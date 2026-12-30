@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import type { Prisma } from "@prisma/client";
+import { fullNameMatches } from "@/lib/name-search";
 import { addPlainDays, calendarDateInTz, zonedStartOfDay } from "@/lib/dates";
 import { prisma } from "@/server/db/client";
 import {
@@ -112,6 +113,7 @@ function buildWhere(
       { firstName: { contains: search } },
       { lastName: { contains: search } },
       { nickname: { contains: search } },
+      ...fullNameMatches(search),
       { occupation: { contains: search } },
       { employer: { contains: search } },
       { city: { contains: search } },

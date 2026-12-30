@@ -9,6 +9,7 @@ import { listLocationOptions } from "@/server/queries/locations";
 import { resolveLocation } from "@/server/services/locations";
 import { privacyScope, contactPrivacyWhere } from "@/server/privacy/filter";
 import { recomputeContactActivity } from "@/server/services/contact-activity";
+import { fullNameMatches } from "@/lib/name-search";
 import {
   quickParse,
   touchesPrivateContact,
@@ -307,6 +308,7 @@ export async function searchPalette(query: string): Promise<
               { firstName: { contains: q } },
               { lastName: { contains: q } },
               { nickname: { contains: q } },
+              ...fullNameMatches(q),
             ],
           }
         : {}),
