@@ -22,7 +22,8 @@ import {
   viaOptionalContactPrivacyWhere,
   type PrivacyScope,
 } from "@/server/privacy/filter";
-import { calendarDateInTz, plainDateFromDb, plainDateKey, plainDateToDb } from "@/lib/dates";
+import { calendarDateInTz, parsePlainDate, plainDateFromDb, plainDateKey, plainDateToDb } from "@/lib/dates";
+import { isGiftStatus, type GiftStatusValue } from "@/lib/gifts";
 import { formatPartialDate, isValidPartialDateRange } from "@/lib/date-precision";
 import { displayName } from "@/lib/utils";
 import {
@@ -2620,7 +2621,8 @@ export async function createGift(form: FormData): Promise<ActionResult<{ id: str
   const { ownerId } = await owner();
   const contactId = str(form, "contactId");
   const name = str(form, "name");
-  if (!contactId || !name) return fail("What's the gift?");
+  if (!name) return fail("What's the gift?");
+  if (!contactId) return fail("Choose who it's for.");
   if (!(await ownsContact(ownerId, contactId))) return fail("Contact not found.");
 
   const price = num(form, "price");
@@ -2683,6 +2685,47 @@ export async function updateGift(form: FormData): Promise<ActionResult> {
       occurredOn: plainDate(form, "occurredOn") ?? null,
     },
   });
+
+  touch(existing.contactId);
+  revalidatePath("/gifts");
+  return ok();
+}
+
+/**
+ * Move a gift one step along without opening its form.
+ *
+ * Only the status and, when it is handed over, the day are written: going
+ * through `updateGift` would send the whole form, and a button that posts a
+ * copy of the row overwrites whatever another tab corrected since.
+ *
+ * Marking it given fills in today, in the account's timezone, unless a day is
+ * already recorded, because the timeline only shows a given gift that has one.
+ * `occurredOn` is for undoing that: the day the gift had before, or null for
+ * none. Left out, the stored day is kept.
+ */
+export async function setGiftStatus(
+  id: string,
+  status: GiftStatusValue,
+  occurredOn?: string | null,
+): Promise<ActionResult> {
+  const { ownerId, timezone } = await owner();
+  if (typeof id !== "string" || !id || !isGiftStatus(status)) return fail("Not found.");
+  const day = typeof occurredOn === "string" ? parsePlainDate(occurredOn) : null;
+  if (occurredOn !== undefined && occurredOn !== null && !day) return fail("That date isn't valid.");
+
+  const existing = await prisma.gift.findFirst({
+    where: { id, ownerId, ...viaContactPrivacyWhere(await privacyScope()) },
+    select: { contactId: true, occurredOn: true },
+  });
+  if (!existing) return fail("Not found.");
+
+  let nextDay = existing.occurredOn;
+  if (occurredOn !== undefined) nextDay = day ? plainDateToDb(day) : null;
+  else if (status === "GIVEN" && !nextDay) {
+    nextDay = plainDateToDb(calendarDateInTz(new Date(), timezone));
+  }
+
+  await prisma.gift.update({ where: { id }, data: { status, occurredOn: nextDay } });
 
   touch(existing.contactId);
   revalidatePath("/gifts");

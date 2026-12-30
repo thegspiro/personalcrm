@@ -8,6 +8,7 @@
  */
 export const WIDGET_IDS = [
   "quick-add",
+  "partner",
   "overdue",
   "upcoming-dates",
   "happenings",
@@ -37,6 +38,14 @@ export const WIDGET_REGISTRY: Record<WidgetId, WidgetDefinition> = {
     title: "Quick add",
     description: "One-tap tiles for the things you log most.",
     icon: "Zap",
+    defaultEnabled: true,
+    wide: true,
+  },
+  partner: {
+    id: "partner",
+    title: "You and your partner",
+    description: "Dates to remember, plans and things to ask about. Hidden until you mark someone as your partner.",
+    icon: "HeartHandshake",
     defaultEnabled: true,
     wide: true,
   },
@@ -114,6 +123,7 @@ export interface WidgetLayoutEntry {
 
 export const DEFAULT_WIDGET_ORDER: WidgetId[] = [
   "quick-add",
+  "partner",
   "overdue",
   "upcoming-dates",
   "happenings",

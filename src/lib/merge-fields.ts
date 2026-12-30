@@ -33,6 +33,7 @@ export const MERGE_FIELDS: readonly MergeFieldSpec[] = [
   { field: "summary", label: "Summary", kind: "text" },
   { field: "cadenceDays", label: "Reach out every", kind: "number" },
   { field: "isFavorite", label: "Favourite", kind: "boolean" },
+  { field: "isPartner", label: "Partner", kind: "boolean" },
 ];
 
 /** Precision travels with the date it qualifies, never as its own question. */

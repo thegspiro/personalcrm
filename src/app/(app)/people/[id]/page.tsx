@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { getUserContext } from "@/server/user/context";
-import { getContact, getReciprocity, listContactOptions, listContacts } from "@/server/queries/contacts";
+import { getContact, getPeoplePane, getReciprocity, listContactOptions } from "@/server/queries/contacts";
 import { buildTimeline } from "@/server/queries/timeline";
 import { listTermsByKind } from "@/server/taxonomy/queries";
 import { listDateEntries } from "@/server/queries/dating";
@@ -46,7 +46,7 @@ import { recentMilestones } from "@/lib/life-events";
 import { readReminderPolicy } from "@/lib/reminders";
 import { cadenceMessage } from "@/lib/format";
 import { callHref } from "@/lib/contact-methods";
-import { cadenceStatus, daysUntilTouch, dueLabel, lastContactLabel } from "@/lib/cadence";
+import { cadenceStatus, daysUntilTouch, lastContactLabel } from "@/lib/cadence";
 import { displayName } from "@/lib/utils";
 import { getUpcomingDates } from "@/server/queries/dashboard";
 import { UpcomingDatesWidget } from "@/components/dashboard/widgets";
@@ -65,6 +65,8 @@ import { mapLinkFor } from "@/lib/locations";
 import { readLoveLanguages } from "@/lib/love-languages";
 import { readProfileLinks } from "@/lib/profile-links";
 import { NearbyPlaces } from "@/components/locations/nearby-places";
+import { getPartnerOverview } from "@/server/queries/partner";
+import { PartnerCard } from "@/components/partner/partner-card";
 import { listContactHappenings } from "@/server/queries/happenings";
 import {
   askAboutForContact,
@@ -75,9 +77,6 @@ import { AskAboutCard } from "@/components/associates/ask-about";
 import Link from "next/link";
 
 export const dynamic = "force-dynamic";
-
-/** Rows in the "Due now" list beside a person; its count is never capped. */
-const DUE_PANE_LIMIT = 50;
 
 export async function generateMetadata({
   params,
@@ -133,7 +132,8 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
     associates,
     linkable,
     askAbout,
-    due,
+    partner,
+    pane,
   ] = await Promise.all([
     listTermsByKind(user.id, [
       "INTERACTION_TYPE",
@@ -170,11 +170,8 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
     associatesForContact(user.id, id),
     linkableAssociates(user.id, id),
     askAboutForContact(user.id, id),
-    listContacts(
-      user.id,
-      { dueStatus: "actionable", sort: "overdue", take: DUE_PANE_LIMIT },
-      timezone,
-    ),
+    contact.isPartner ? getPartnerOverview(user.id, timezone, id) : Promise.resolve(null),
+    getPeoplePane(user.id, timezone),
   ]);
 
   // Measured from the person, not from home: standing on their page, "how far
@@ -269,7 +266,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   // below, in the same order.
   const milestones = recentMilestones(lifeEvents);
 
-  const nextUp = due.items.find((person) => person.id !== contact.id) ?? null;
+  const nextUp = pane.due.find((person) => person.id !== contact.id) ?? null;
 
   return (
     <div
@@ -277,19 +274,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
       className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[16rem_minmax(0,1fr)] xl:items-start"
     >
       {cacheable ? <CacheThisPage /> : null}
-      <PeoplePane
-        currentId={contact.id}
-        due={due.items.map((person) => ({
-          id: person.id,
-          firstName: person.firstName,
-          lastName: person.lastName,
-          nickname: person.nickname,
-          avatarPath: person.avatarPath,
-          due: dueLabel(daysUntilTouch(person.nextTouchAt, timezone) ?? 0),
-        }))}
-        dueTotal={due.total}
-        everyone={contactOptions}
-      />
+      <PeoplePane currentId={contact.id} pane={pane} everyone={contactOptions} />
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_18rem]">
         <div className="grid min-w-0 gap-4 lg:col-span-2">
           <ContactHeader
@@ -341,20 +326,12 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
         </div>
 
         <div className="grid min-w-0 gap-3">
+          {partner ? <PartnerCard partner={partner} /> : null}
           <QuickLog
             contactId={contact.id}
             firstName={contact.firstName}
             types={terms.INTERACTION_TYPE}
-            nextUp={
-              nextUp
-                ? {
-                    id: nextUp.id,
-                    firstName: nextUp.firstName,
-                    lastName: nextUp.lastName,
-                    nickname: nextUp.nickname,
-                  }
-                : null
-            }
+            nextUp={nextUp}
           />
           {/* What you want in front of you while you talk to them, ahead of the
               record of what has already happened. */}
@@ -414,7 +391,8 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
             }))}
           />
 
-          <UpcomingDatesWidget dates={upcomingDates} />
+          {/* The partner card already opens with these. */}
+          {partner ? null : <UpcomingDatesWidget dates={upcomingDates} />}
           <MilestonesSummary milestones={milestones} />
           <SectionCard title="Timeline" icon="History" count={timeline.length}>
             {reciprocity.text ? (

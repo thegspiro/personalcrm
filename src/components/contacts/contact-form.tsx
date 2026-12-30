@@ -48,6 +48,7 @@ export interface ContactFormValues {
   cadenceDays: number | null;
   isFavorite: boolean;
   isRomantic: boolean;
+  isPartner: boolean;
   avatarPath: string | null;
   tagIds: string[];
 }
@@ -373,6 +374,12 @@ export function ContactForm({
             label="Favorite"
             description="Pin them near the top of your lists."
             defaultChecked={contact?.isFavorite ?? false}
+          />
+          <ToggleRow
+            name="isPartner"
+            label="Partner"
+            description="Never reminds you to reach out. Adds a card for your dates, plans and things to ask about."
+            defaultChecked={contact?.isPartner ?? false}
           />
           <ToggleRow
             name="isRomantic"

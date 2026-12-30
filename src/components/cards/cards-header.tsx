@@ -47,7 +47,7 @@ export function CardsHeader({
                 href={section.href}
                 aria-current={section.key === current ? "page" : undefined}
                 className={cn(
-                  "inline-flex min-h-9 items-center whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                  "inline-flex min-h-11 lg:min-h-9 items-center whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
                   section.key === current
                     ? "border-transparent bg-primary text-primary-foreground"
                     : "border-border bg-card hover:bg-muted",

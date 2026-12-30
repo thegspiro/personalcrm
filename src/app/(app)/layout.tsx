@@ -74,7 +74,7 @@ export default async function AppLayout({
           <div className="min-h-dvh">
             <AppearanceSync accent={prefs.accent} density={prefs.density} />
             <Sidebar hideDating={prefs.hideDating} />
-            <div className="lg:pl-60">
+            <div className="lg:pl-20">
               <TopBar
                 name={user.name}
                 email={user.email}

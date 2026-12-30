@@ -607,6 +607,7 @@ discovered:
 | | Plan titles and the contact name, when present | `Late showing at the Alamo — Dana Whitfield` |
 | | Every important date in the next 14 days, under "Coming up" | `Birthday — Dana Whitfield (in 10 days, 2026-09-14)` |
 | | For a birthday recorded with its year, the age reached | `turning 40` |
+| | For your partner: the title of something that ended yesterday, and on Thursdays one saved plan | `Ask Dana Whitfield how it went: Job interview` |
 | | How overdue each cadence or task is, or how far off and on which day | `(12 days overdue)`, `(in 2 days, 2026-09-04)` |
 
 A plan sends nothing unless you have asked it to: reminders are off on every

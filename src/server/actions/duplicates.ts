@@ -58,6 +58,7 @@ const CHOOSABLE = [
   "summary",
   "isFavorite",
   "cadenceDays",
+  "isPartner",
 ] as const satisfies readonly MergeableField[];
 
 const mergeSchema = z.object({

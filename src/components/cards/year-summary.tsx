@@ -15,6 +15,7 @@ export function YearSummary({
   missingAddress,
   printed,
   sent,
+  missingHref,
 }: {
   total: number;
   byType: { cardTypeId: string | null; label: string; count: number }[];
@@ -22,6 +23,8 @@ export function YearSummary({
   missingAddress: number;
   printed: number;
   sent: number;
+  /** The list narrowed to the cards the warning is about. */
+  missingHref: string;
 }) {
   return (
     <>
@@ -52,11 +55,15 @@ export function YearSummary({
         </dl>
       </section>
       {missingAddress > 0 ? (
-        <p className="rounded-lg bg-[color-mix(in_oklab,var(--warning)_20%,transparent)] px-3 py-2 text-sm font-medium text-[var(--warning-11)]">
+        <Link
+          href={missingHref}
+          className="flex min-h-11 items-center justify-between gap-3 rounded-lg bg-[color-mix(in_oklab,var(--warning)_20%,transparent)] px-3 py-2 text-sm font-medium text-[var(--warning-11)] underline-offset-4 hover:underline"
+        >
           {missingAddress === 1
             ? "1 card is missing a mailing address"
             : `${missingAddress} cards are missing a mailing address`}
-        </p>
+          <ChevronRight className="size-4 shrink-0" aria-hidden />
+        </Link>
       ) : null}
     </>
   );
@@ -85,7 +92,7 @@ export function YearSwitcher({
   hrefFor: (year: number) => string;
 }): React.ReactElement {
   const arrow =
-    "inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
+    "inline-flex size-11 items-center justify-center rounded-full lg:size-8 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
   return (
     <div className="flex items-center gap-1 rounded-full border border-border bg-card px-1 py-0.5">
       {prev ? (
@@ -93,7 +100,7 @@ export function YearSwitcher({
           <ChevronLeft className="size-4" />
         </Link>
       ) : (
-        <span aria-hidden className="size-8" />
+        <span aria-hidden className="size-11 lg:size-8" />
       )}
       <span className="px-1 text-sm font-medium tabular-nums">{year}</span>
       {next ? (
@@ -101,7 +108,7 @@ export function YearSwitcher({
           <ChevronRight className="size-4" />
         </Link>
       ) : (
-        <span aria-hidden className="size-8" />
+        <span aria-hidden className="size-11 lg:size-8" />
       )}
     </div>
   );

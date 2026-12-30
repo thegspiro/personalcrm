@@ -75,6 +75,8 @@ export interface ReminderDataItem {
   label?: string;
   age?: number;
   title?: string;
+  /** Partner entries only: which of the two suggestions this is. */
+  about?: "ASK" | "OUTING";
   contactName?: string;
   date: string;
   timing: DigestTiming;
@@ -290,6 +292,13 @@ export type DigestItem = { preview?: boolean } & (
    * is on the horizon" — the two sections answer different questions.
    */
   | { kind: "UPCOMING_DATE"; label: string; contactName: string; date: PlainDate; age?: number }
+  /**
+   * Something for the person marked as your partner. `ASK` is a thing in their
+   * life that finished yesterday; `OUTING` is one saved idea, offered when the
+   * two of you have nothing arranged. `date` is the day it is said, because
+   * neither is owed and neither can be late.
+   */
+  | { kind: "PARTNER"; about: "ASK" | "OUTING"; title: string; contactName: string; date: PlainDate }
   | { kind: "CADENCE"; contactName: string; date: PlainDate }
   | { kind: "TASK"; title: string; contactName: string | null; date: PlainDate }
   | { kind: "PLAN"; title: string; contactName: string | null; date: PlainDate }
@@ -318,7 +327,8 @@ function digestDataItem(item: DigestItem, today: PlainDate): ReminderDataItem {
     kind: item.kind,
     ...(dated ? { label: item.label } : {}),
     ...(dated && item.age !== undefined ? { age: item.age } : {}),
-    ...(item.kind === "TASK" || item.kind === "PLAN" ? { title: item.title } : {}),
+    ...(item.kind === "TASK" || item.kind === "PLAN" || item.kind === "PARTNER" ? { title: item.title } : {}),
+    ...(item.kind === "PARTNER" ? { about: item.about } : {}),
     ...(item.contactName ? { contactName: item.contactName } : {}),
     date: plainDateKey(item.date),
     timing: digestTiming(item, today),
@@ -335,6 +345,11 @@ function digestDataItem(item: DigestItem, today: PlainDate): ReminderDataItem {
  * looking at a calendar.
  */
 function digestEntry(item: DigestItem, today: PlainDate): string {
+  if (item.kind === "PARTNER") {
+    return item.about === "ASK"
+      ? `- Ask ${item.contactName} how it went: ${item.title}`
+      : `- Nothing planned with ${item.contactName} this week. You saved: ${item.title}`;
+  }
   const days = diffPlainDays(today, item.date);
   const detail = item.kind === "IMPORTANT_DATE" || item.kind === "UPCOMING_DATE"
     ? `${item.label} — ${item.contactName}${ageWords(item.age, days)}`
@@ -368,10 +383,11 @@ export function digestMessage(items: DigestItem[], today: PlainDate, limit = DIG
   // with a time and a person waiting on it.
   // "Coming up" closes the digest: it is the horizon, read after what needs
   // doing. Every entry in it is a preview, so the cap trims it first.
-  const kindOrder: DigestItem["kind"][] = ["PLAN", "IMPORTANT_DATE", "CADENCE", "TASK", "UPCOMING_DATE"];
+  const kindOrder: DigestItem["kind"][] = ["PLAN", "IMPORTANT_DATE", "PARTNER", "CADENCE", "TASK", "UPCOMING_DATE"];
   const headings: Record<DigestItem["kind"], string> = {
     PLAN: "Arranged",
     IMPORTANT_DATE: "Important dates",
+    PARTNER: "Your partner",
     CADENCE: "Keep in touch",
     TASK: "Tasks",
     UPCOMING_DATE: `Coming up (next ${COMING_UP_DAYS} days)`,
