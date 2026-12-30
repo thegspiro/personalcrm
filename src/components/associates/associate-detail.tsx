@@ -5,11 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { SubmitButton } from "@/components/form/submit-button";
 import { TermChips, type TermOption } from "@/components/form/term-select";
 import { SectionCard, SectionEmpty, SectionRow } from "@/components/contacts/section-card";
 import { useAction, useAddAction, useEditAction } from "@/components/form/use-action";
+import type { AssociateDetails } from "@/lib/associate-details";
 import { splitName } from "@/lib/names";
 import {
   deleteAssociate,
@@ -23,6 +25,7 @@ import {
   updateAssociateNote,
   createAssociateNote,
 } from "@/server/actions/details";
+import { DetailsCard } from "./details-card";
 import { NoteFields, NoteText, type NoteItem, type PersonOption } from "./note-parts";
 
 export interface AssociateDetailItem {
@@ -31,6 +34,7 @@ export interface AssociateDetailItem {
   isPrivate: boolean;
   isPromoted: boolean;
   promoted: PersonOption | null;
+  details: AssociateDetails;
   links: Array<{ contact: PersonOption; howTheyKnow: string | null }>;
   notes: NoteItem[];
 }
@@ -69,6 +73,7 @@ export function AssociateDetail({
   const run = useAction();
   const add = useAddAction();
   const edit = useEditAction();
+  const [noting, setNoting] = React.useState(false);
   const readOnly = associate.isPromoted;
   const sources = associate.links.map((link) => link.contact);
   const details = associate.notes.filter((note) => note.kind === "DETAIL");
@@ -142,27 +147,48 @@ export function AssociateDetail({
         )}
       </div>
 
-      <SectionCard
-        title="What you know"
-        icon="NotebookPen"
-        count={associate.notes.length}
-        addLabel={readOnly ? undefined : "Add a note"}
-        form={
-          readOnly
-            ? undefined
-            : (close) => (
-                <form action={add(createAssociateNote, close, "Noted")} className="grid gap-2.5">
-                  <input type="hidden" name="associateId" value={associate.id} />
-                  <NoteFields
-                    formId="note-new"
-                    sources={sources}
-                    defaultSourceId={sources.length === 1 ? sources[0]!.id : null}
-                  />
-                  <SubmitButton size="sm">Add</SubmitButton>
-                </form>
-              )
-        }
-      >
+      <DetailsCard
+        associateId={associate.id}
+        details={associate.details}
+        readOnly={readOnly}
+      />
+
+      <SectionCard title="What you know" icon="NotebookPen" count={associate.notes.length}>
+        {/* A labelled button in the card rather than the header's bare "+":
+            adding another note is the main thing to do here. */}
+        {readOnly ? null : noting ? (
+          <form
+            action={add(createAssociateNote, () => setNoting(false), "Noted")}
+            className="grid gap-2.5 rounded-lg border border-dashed border-border p-3"
+          >
+            <input type="hidden" name="associateId" value={associate.id} />
+            <NoteFields
+              formId="note-new"
+              sources={sources}
+              defaultSourceId={sources.length === 1 ? sources[0]!.id : null}
+            />
+            <SubmitButton size="sm" className="h-11 sm:h-8">
+              Add
+            </SubmitButton>
+            <button
+              type="button"
+              onClick={() => setNoting(false)}
+              className="text-center text-xs text-muted-foreground hover:text-foreground"
+            >
+              Cancel
+            </button>
+          </form>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 justify-self-start sm:h-8"
+            onClick={() => setNoting(true)}
+          >
+            Add a note
+          </Button>
+        )}
         {associate.notes.length === 0 ? (
           <SectionEmpty>
             Nothing noted yet. Each note remembers who told you, so you know who it is safe to
@@ -308,7 +334,7 @@ export function AssociateDetail({
             <Field
               label={`${associate.name} is the same person as…`}
               htmlFor="merge-candidate"
-              hint="Everything noted about them moves here, still saying who told you."
+              hint="Everything noted about them moves here, still saying who told you. Where the details disagree, this entry's are kept and the other's become notes."
             >
               <select id="merge-candidate" name="mergeId" required className={SELECT_CLASS}>
                 <option value="">Pick an entry</option>
@@ -416,8 +442,8 @@ function PromoteCard({
           allowEmpty={false}
         />
         <p className="text-xs text-muted-foreground">
-          Everything noted about them is copied onto their profile, each note still saying who
-          told you.
+          Their details fill in the new profile, and every note is copied onto it, still saying
+          who told you.
         </p>
         <SubmitButton size="sm">Track them</SubmitButton>
       </form>

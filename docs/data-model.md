@@ -669,7 +669,9 @@ normal, 2 important), `isPrivate`, and `sourceInteractionId` → `Interaction`
 
 Someone in your contacts' lives who is not tracked as a contact themselves — a
 colleague, a sibling's partner, the flatmate they keep mentioning. `ownerId`,
-`name`, `isPrivate`, and `promotedContactId`. Owned by the account rather than
+`name`, `isPrivate`, `promotedContactId`, and a set of optional details:
+`nickname`, `pronouns`, `birthDate` + `birthDatePrecision`, `occupation`,
+`employer`, `city`, `region`, `country`, `phone` and `email`. Owned by the account rather than
 by one contact, because the same colleague can be in two friends' lives: each
 friend is an `AssociateLink`, and what you know is `AssociateNote`.
 
@@ -678,6 +680,13 @@ no timeline and no profile, and giving them one turns every name mentioned in
 passing into someone you have failed to keep in touch with. They do get a page
 of their own (`/people/friends/[id]`), because once one is shared between
 friends no single friend's page holds the whole picture.
+
+The details are the ones a `Contact` has a home for, so promotion puts each
+where it belongs instead of leaving it in prose. They have no source, unlike a
+note, so they are shown on the associate's page and the roll-up but never on a
+friend's page, where showing one would suggest that friend knows it; that page
+is told only whether there are any. They are covered by the associate's own
+`isPrivate`. A birthday here raises no reminder.
 
 The name avoids `Acquaintance` deliberately: that is already a
 `CONTACT_CATEGORY` label, and being filed as an acquaintance is a different
@@ -694,7 +703,11 @@ and a timestamp left behind would claim a promotion that no longer exists.
 Two entries that turn out to be one person are folded together by
 `mergeAssociateInto` (`src/server/services/associates.ts`): links and notes move
 across, two links to the same friend become one, and the result is private if
-either was. Two entries promoted into *different* people are refused — that is
+either was. Details fill the kept entry's gaps, and where the two disagree the
+kept one stays and the other becomes a `DETAIL` note with no source
+(`mergeAssociateDetails`, `src/lib/associate-details.ts`). Job and company move
+together, as do city, region and country, so a merge never states a pairing
+neither entry did. Two entries promoted into *different* people are refused — that is
 a contact merge. Existing duplicates are never merged automatically; a shared
 first name is not evidence of a shared person.
 
@@ -1473,6 +1486,7 @@ the `init-migrate` s6 oneshot).
 | `20261004120000_share_associates_and_add_notes` | Makes an associate shareable between contacts and gives it notes. Adds `AssociateLink` and `AssociateNote` (and the `AssociateNoteKind` enum), and drops `Associate.contactId`, `howTheyKnow` and `notes`. **Hand-edited**: backfills one link per existing entry carrying its wording, and one `DETAIL` note per non-blank `notes` heard from that same contact, *before* the drop — Prisma's own version drops all three columns and their data. Adds `Associate`'s `(ownerId, id)` key before dropping the index the owner foreign key relied on, which MariaDB otherwise refuses. Merges nothing. Ships a `down.sql`, which returns each entry to its earliest link and folds its notes into one, losing extra links and every note's source |
 | `20261005120000_add_associate_note_source_interaction` | Adds `AssociateNote.sourceInteractionId` → `Interaction` (`SET NULL`), with its index. Purely additive: nothing is backfilled, since no earlier note was recorded against a conversation. Ships a `down.sql` |
 | `20261204120000_add_holiday_cards` | Adds `CardRecipient`, `CardRecipientMember`, `CardSeason`, `CardSeasonMessage` and `Card`, appends `CARD_TYPE` to `TaxonomyKind`, adds `Session.reauthenticatedAt`, and adds the card from line, return address, label size and label font to `UserPreference`. Purely additive: five new tables and six nullable or defaulted columns, so nothing existing is re-expressed and there is nothing to backfill. The enum is appended, not reordered. The default card types are not inserted here: `runStartupTasks` provisions them at the next boot, like every other default term. Ships a `down.sql` |
+| `20261230120000_add_associate_details` | Adds the optional details to `Associate`: ten nullable columns and `birthDatePrecision`, which defaults to `DAY`. Purely additive: nothing is backfilled, since a detail already written in a note cannot be read out of it without guessing. Ships a `down.sql`, which loses the details and nothing else |
 
 Writing a migration that changes the meaning of existing data — not just its
 shape — is covered in [CONTRIBUTING.md](../CONTRIBUTING.md#migrations).
