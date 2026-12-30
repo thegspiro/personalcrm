@@ -16,7 +16,11 @@ import {
 import { findTermBySlug } from "@/server/taxonomy/queries";
 import { requireUnlocked } from "@/server/privacy/lock";
 import { resolveLocation } from "@/server/services/locations";
-import { closePlanAsInteraction } from "@/server/services/plans";
+import {
+  PlanAlreadyClosedError,
+  claimPlanForDate,
+  closePlanAsInteraction,
+} from "@/server/services/plans";
 import { firstLoggedDay, followFirstDate } from "@/server/services/first-date";
 import { sweepWithheldInteractionNotes } from "@/server/services/associates";
 import { readLoveLanguages } from "@/lib/love-languages";
@@ -58,6 +62,8 @@ function touch(contactId: string) {
   revalidatePath("/");
   revalidatePath("/dating");
   revalidatePath("/dating/compare");
+  revalidatePath("/dating/patterns");
+  revalidatePath("/ideas");
   revalidatePath("/timeline");
   revalidatePath(`/people/${contactId}`);
 }
@@ -360,6 +366,8 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
   let entry: { id: string };
   try {
     entry = await transact(async (tx) => {
+    const planId = str(form, "planId");
+    if (planId) await claimPlanForDate(tx, { ownerId, planId, contactId, occurredAt });
     await ensureProfileTx(tx, ownerId, contactId);
     // The city the form already carries goes to the place too, not only onto
     // the DateEntry. Without it a place first seen by logging a date was born
@@ -409,7 +417,6 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
     // Logging the date closes the plan it came from, pointing at the
     // interaction so "we did this on the 4th" survives. The scoping lives in
     // the service, which `completePlan` shares.
-    const planId = str(form, "planId");
     if (planId) {
       await closePlanAsInteraction(tx, {
         ownerId,
@@ -432,6 +439,9 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
     return created;
     });
   } catch (error) {
+    if (error instanceof PlanAlreadyClosedError) {
+      return fail("That plan is already finished, so no second date was added.");
+    }
     const failure = customFieldFailure(error);
     if (failure) return failure;
     throw error;

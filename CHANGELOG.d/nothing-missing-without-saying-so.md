@@ -11,7 +11,8 @@
   dates were.
 - **A save that cannot go through says so and keeps what you typed.** A dropped
   connection, or text longer than fits, replaced the page with an error. A save
-  that was refused also emptied the form, and no longer does. Boxes now also stop at the length they can hold.
+  that was refused also emptied the form, and no longer does. Boxes now also stop at the
+  length they can hold.
 - **The log form opened from search closes at once.** It waited for the server,
   so on a slow connection the close button seemed to do nothing.
 - **Two unusual addresses no longer show an error page**: a page number far too

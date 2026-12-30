@@ -52,3 +52,31 @@ export async function closePlanAsInteraction(
     },
   });
 }
+
+/** The plan a date was being logged from had already been finished. */
+export class PlanAlreadyClosedError extends Error {}
+
+/**
+ * Take a plan out of circulation before writing the date it became.
+ *
+ * Claimed first so that two submissions of one form cannot both write a date:
+ * the `UPDATE` locks the row, and the second finds nothing left to claim. An id
+ * that matches no plan of this person's still does nothing, as
+ * `closePlanAsInteraction` has always treated a tampered form.
+ */
+export async function claimPlanForDate(
+  tx: Tx,
+  args: { ownerId: string; planId: string; contactId: string; occurredAt: Date },
+): Promise<void> {
+  const { ownerId, planId, contactId, occurredAt } = args;
+  const mine = { id: planId, ownerId, OR: [{ contactId }, { contactId: null }] };
+
+  const claimed = await tx.plan.updateMany({
+    where: { ...mine, status: { in: ["OPEN", "PLANNED"] } },
+    data: { status: "DONE", usedAt: occurredAt },
+  });
+  if (claimed.count > 0) return;
+  if (await tx.plan.findFirst({ where: mine, select: { id: true } })) {
+    throw new PlanAlreadyClosedError();
+  }
+}

@@ -60,6 +60,7 @@ import { originsFor } from "@/server/queries/origins";
 import { getLookupUi } from "@/server/geo/config";
 import { hasPostalCodes } from "@/server/queries/postal-codes";
 import { distanceBetween, formatDistance, pointOf, withDistance } from "@/lib/geo";
+import { activityForPlanCategory } from "@/lib/dating-outlook";
 import { mapLinkFor } from "@/lib/locations";
 import { readLoveLanguages } from "@/lib/love-languages";
 import { readProfileLinks } from "@/lib/profile-links";
@@ -613,6 +614,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
           <PlansSection
             contactId={contact.id}
             categories={terms.PLAN_CATEGORY}
+            dateActivities={showDating ? terms.DATE_ACTIVITY_TYPE : undefined}
             places={placeSuggestions.items}
             placesTruncated={placeSuggestions.truncated}
             plans={placedPlans.map((plan) => ({
@@ -641,6 +643,9 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
                   }
                 : null,
               contact: plan.contact,
+              dateActivityId: showDating
+                ? activityForPlanCategory(plan.category?.slug, terms.DATE_ACTIVITY_TYPE)
+                : null,
             }))}
           />
 
