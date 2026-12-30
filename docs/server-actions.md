@@ -199,7 +199,7 @@ with nothing hiding them.
 | What you know about them (`AssociateNote`) | `createAssociateNote`, `updateAssociateNote`, `deleteAssociateNote` |
 | Plans | `createPlan`, `updatePlan`, `schedulePlan`, `completePlan`, `setPlanStatus`, `setPlanChecklistItem`, `deletePlan` |
 | Tasks | `createTask`, `updateTask`, `setTaskDone`, `deleteTask` |
-| Gifts | `createGift`, `updateGift`, `deleteGift` |
+| Gifts | `createGift`, `updateGift`, `setGiftStatus`, `deleteGift` |
 | Debts | `createDebt`, `updateDebt`, `settleDebt`, `deleteDebt` |
 | Dietary needs | `createDietaryNeed`, `updateDietaryNeed`, `deleteDietaryNeed`, `updateAllergyStatus` |
 | Relationships | `createRelationship`, `updateRelationship`, `deleteRelationship` |
@@ -497,6 +497,12 @@ default rather than retaining a previous per-date override. The three deliberate
 exceptions each keep a state change out of a text correction: `updateGift` falls back to
 the stored status, `updateDebt` never touches `settledOn`, and `updateTask`
 never touches `completedAt`.
+
+`setGiftStatus` is what the one-tap Bought and Given buttons call. It writes the
+status and, when a gift is given with no day recorded, today in the account's
+timezone; nothing else on the row is sent, so a tap cannot overwrite a
+correction made in another tab. Its optional third argument puts back the day a
+gift had before, which is how the button's Undo works.
 
 **The privacy marker is not freely writable.** `updateFact` and `updateDebt`
 scope their lookup through the privacy where-fragment, so a private row is out
