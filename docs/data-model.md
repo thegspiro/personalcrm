@@ -388,9 +388,9 @@ The centre of the model.
 | `isRomantic` | `bool` | Drives the dating pipeline. Keyed on this rather than on the profile's existence, so an ex does not drift back in |
 | `isPrivate` | `bool` | Hidden everywhere until the privacy lock is opened |
 | `cadenceDays` | `int?` | Keep-in-touch cadence. Null = not tracked |
-| `snoozedUntil` | `datetime?` | |
+| `snoozedUntil` | `datetime?` | Local midnight of the day a snooze ends. Holds `nextTouchAt` back until then; does not restart the cadence |
 | `lastInteractionAt` | `datetime?` | **Denormalised.** Written only by `contact-activity.ts`, always from full history: the latest `occurredAt` among interactions that have started, or the latest `endsOn` day in the owner's timezone (local noon of it) when that is later. In the future while an end-dated interaction is under way |
-| `nextTouchAt` | `datetime?` | Derived from the two above |
+| `nextTouchAt` | `datetime?` | Derived from the three above: the last interaction (or `createdAt`) plus `cadenceDays`, or `snoozedUntil` when that is later |
 
 Indexes: `(ownerId, isArchived, lastName)`, `(ownerId, isArchived, firstName)`,
 `(ownerId, nextTouchAt)`, `(ownerId, isRomantic, isArchived)`, `categoryId`,

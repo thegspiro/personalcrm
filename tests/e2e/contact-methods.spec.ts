@@ -27,9 +27,14 @@ test("record a number and an email, and reach them from the page", async ({ page
   await methods.getByLabel("Label (optional)").fill("Work");
   await methods.getByRole("button", { name: "Add", exact: true }).click();
 
-  // A number you cannot press is a number you retype into the dialer. Two
-  // links, because the first method added is also the one the header shows.
-  await expect(page.locator('a[href="tel:+15550104477"]')).toHaveCount(2);
+  // A number you cannot press is a number you retype into the dialer. Three
+  // links: the row itself, the header line (the first method added is also the
+  // primary one), and the Call button.
+  await expect(page.locator('a[href="tel:+15550104477"]')).toHaveCount(3);
+  await expect(page.getByRole("link", { name: "Call", exact: true })).toHaveAttribute(
+    "href",
+    "tel:+15550104477",
+  );
   await expect(methods.getByText("Work")).toBeVisible();
 
   await methods.getByRole("button", { name: "Add a way to reach them" }).click();
@@ -50,10 +55,11 @@ test("record a number and an email, and reach them from the page", async ({ page
   await expect(emailRow.getByText("Primary", { exact: true })).toBeVisible();
 
   // Which is what the header shows, above the fold — the number that was
-  // there a moment ago has handed the slot over.
+  // there a moment ago has handed the slot over. The Call button keeps the
+  // number: an email address cannot be called.
   await page.goto(url);
   await expect(page.locator('a[href="mailto:reach@example.com"]')).toHaveCount(2);
-  await expect(page.locator('a[href="tel:+15550104477"]')).toHaveCount(1);
+  await expect(page.locator('a[href="tel:+15550104477"]')).toHaveCount(2);
 });
 
 test("record an address, and refuse one with nothing in it", async ({ page }) => {

@@ -2,6 +2,8 @@ import "server-only";
 import { prisma } from "@/server/db/client";
 import { provisionTaxonomies } from "@/server/taxonomy/provision";
 import { purgeExpiredSessions } from "@/server/auth/session";
+import { transact } from "@/server/db/transaction";
+import { repairSnoozedReminders } from "@/server/services/contact-activity";
 
 import { startReminderScheduler } from "@/server/reminder-scheduler";
 import { createLogger } from "@/server/log";
@@ -39,6 +41,13 @@ export async function runStartupTasks(): Promise<void> {
     if (removed > 0) log.info("cleared expired sessions", { removed });
   } catch (error) {
     log.error("session cleanup failed", error);
+  }
+
+  try {
+    const moved = await transact((tx) => repairSnoozedReminders(tx));
+    if (moved > 0) log.info("moved reminders an old snooze had pushed too far out", { moved });
+  } catch (error) {
+    log.error("snoozed reminder repair failed", error);
   }
 
   await reportSchemaRepairs();

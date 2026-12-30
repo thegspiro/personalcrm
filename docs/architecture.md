@@ -132,6 +132,9 @@ is the only writer. It always recomputes from the full interaction history:
 - Deleting the most recent interaction must fall back to the one before it.
 - Future-dated interactions are excluded: a planned dinner is not something you
   have done.
+- A snooze holds the next reminder back until the day it ends and no further.
+  It does not restart the cadence. `repairSnoozedReminders` runs at boot to
+  correct reminders stored when it did.
 
 Every write path that touches interactions — including the dating date log and
 quick add — goes through it.
@@ -320,7 +323,7 @@ can mutate data while disconnected.
 | --- | --- | --- |
 | `/` | Cacheable read-only | Allowed by the account-wide gate only when the dating layer is not rendered. |
 | `/people` | Cacheable read-only | Contact query is privacy-filtered; account-wide gate still applies. |
-| `/people/[id]` | Cacheable read-only | Conditional: only a non-private contact with no dating section, plus the account-wide gate. Query strings are cached as distinct pages. |
+| `/people/[id]` | Cacheable read-only | Conditional: only a non-private contact with no dating section, plus the account-wide gate. The people list beside the person carries other names and due dates, all privacy-filtered and covered by that same gate. Query strings are cached as distinct pages. |
 | `/people/friends` | Cacheable read-only | Associates, their links and their note counts are privacy-filtered — an associate known only through private contacts, and a note heard from one, are withheld; account-wide gate applies. |
 | `/people/friends/[id]` | Cacheable read-only | Conditional: only a non-private associate, plus the account-wide gate. Its links and notes take the same filters as the roll-up. |
 | `/timeline` | Cacheable read-only | Interactions and their participants are privacy-filtered; account-wide gate applies. |

@@ -15,7 +15,9 @@ test("backfill keeps its context between entries and can undo", async ({ page })
   const name = `Backfill ${test.info().project.name} ${STAMP}`;
 
   const contactUrl = await createContact(page, name);
-  await page.getByRole("link", { name: "Backfill" }).first().click();
+  // Exact: this person is called "Backfill …" and is also in the list beside
+  // their page.
+  await page.getByRole("link", { name: "Backfill", exact: true }).click();
   await page.waitForURL(/\/backfill$/);
   await expect(page.getByRole("heading", { name: `Backfill ${name}` })).toBeVisible();
 
