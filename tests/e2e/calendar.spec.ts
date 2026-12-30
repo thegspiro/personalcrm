@@ -51,10 +51,12 @@ test("the calendar shows the month and steps between them", async ({ page }) => 
   await expect(page.getByRole("heading", { name: thisMonth, level: 3 })).toBeVisible();
 
   // "Today" is offered only while looking at another month — a link back to
-  // where you already are is noise.
-  await expect(page.getByRole("link", { name: "Today" })).toHaveCount(0);
+  // where you already are is noise. Scoped past the menu, which has a Today of
+  // its own.
+  const today = page.getByRole("main").getByRole("link", { name: "Today" });
+  await expect(today).toHaveCount(0);
   await page.getByRole("link", { name: "Next month" }).click();
-  await expect(page.getByRole("link", { name: "Today" })).toBeVisible();
+  await expect(today).toBeVisible();
 });
 
 test("something pencilled in for today reaches the calendar", async ({ page }) => {

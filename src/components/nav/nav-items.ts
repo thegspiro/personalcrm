@@ -4,43 +4,80 @@ export interface NavItem {
   icon: string;
   /** Also highlight this item for these path prefixes. */
   match?: string[];
+  /** What is behind it, for the Lists page, which has room to say. */
+  hint?: string;
 }
 
-/** Bottom tab bar on mobile; the same list drives the desktop sidebar. */
+/** The whole menu: the bottom tab bar on a phone, the side rail on a desktop. */
 export const PRIMARY_NAV: NavItem[] = [
-  { href: "/", label: "Home", icon: "House" },
+  { href: "/", label: "Today", icon: "House" },
   { href: "/people", label: "People", icon: "Users", match: ["/people"] },
-  { href: "/timeline", label: "Timeline", icon: "History", match: ["/timeline"] },
+  { href: "/calendar", label: "Calendar", icon: "CalendarDays", match: ["/calendar"] },
   { href: "/dating", label: "Dating", icon: "Heart", match: ["/dating"] },
   {
+    // The address predates the label and is kept: bookmarks and saved home
+    // screen links still open it.
     href: "/more",
-    label: "More",
-    icon: "Menu",
+    label: "Lists",
+    icon: "LayoutList",
     match: [
       "/more",
-      "/settings",
       "/tasks",
-      "/ideas",
+      "/timeline",
       "/gifts",
       "/cards",
-      "/family",
+      "/ideas",
       "/locations",
-      "/calendar",
+      "/family",
+      "/settings",
     ],
   },
 ];
 
-// The bottom bar's five slots are full, so Family lives here — reachable from
-// the sidebar on a desktop and from /more on a phone.
+/** Everything else, one tap in: the Lists page and the command palette. */
 export const SECONDARY_NAV: NavItem[] = [
-  { href: "/calendar", label: "Calendar", icon: "CalendarDays", match: ["/calendar"] },
-  { href: "/locations", label: "Places", icon: "MapPin", match: ["/locations"] },
-  { href: "/family", label: "Family", icon: "Home", match: ["/family"] },
-  { href: "/tasks", label: "Follow-ups", icon: "ListChecks" },
-  { href: "/ideas", label: "Ideas", icon: "Lightbulb" },
-  { href: "/gifts", label: "Gifts", icon: "Gift" },
-  { href: "/cards", label: "Cards", icon: "Mail", match: ["/cards"] },
-  { href: "/settings", label: "Settings", icon: "Settings" },
+  {
+    href: "/tasks",
+    label: "Follow-ups",
+    icon: "ListChecks",
+    hint: "Who to contact, and your to-dos",
+  },
+  {
+    href: "/timeline",
+    label: "Timeline",
+    icon: "History",
+    match: ["/timeline"],
+    hint: "Everything you've logged",
+  },
+  { href: "/gifts", label: "Gifts", icon: "Gift", hint: "Ideas, and what you've given" },
+  {
+    href: "/cards",
+    label: "Cards",
+    icon: "Mail",
+    match: ["/cards"],
+    hint: "Your holiday card list and labels",
+  },
+  { href: "/ideas", label: "Ideas", icon: "Lightbulb", hint: "Things to do and to bring up" },
+  {
+    href: "/locations",
+    label: "Places",
+    icon: "MapPin",
+    match: ["/locations"],
+    hint: "Where you've been together",
+  },
+  {
+    href: "/family",
+    label: "Family",
+    icon: "Home",
+    match: ["/family"],
+    hint: "Relatives and households",
+  },
+  {
+    href: "/settings",
+    label: "Settings",
+    icon: "Settings",
+    hint: "Reminders, privacy and appearance",
+  },
 ];
 
 export function isActive(pathname: string, item: NavItem): boolean {

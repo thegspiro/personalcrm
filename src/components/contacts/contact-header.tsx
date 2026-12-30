@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Archive, BellOff, EyeOff, Heart, HeartHandshake, History, Mail, MoreVertical, Pencil, Phone, Plus, Star, Trash2 } from "lucide-react";
+import { Archive, EyeOff, Heart, HeartHandshake, History, Mail, MoreVertical, Pencil, Phone, Plus, Star, Trash2 } from "lucide-react";
 import { cn, displayName, initialsOf } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -12,11 +12,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { LogInteractionSheet } from "./log-interaction";
+import { SnoozeButton } from "./snooze-button";
 import type { RenderableField } from "@/components/custom-fields/field-renderer";
 import type { TermOption } from "@/components/form/term-select";
 import type { PickerContact } from "@/components/form/contact-picker";
@@ -26,7 +26,7 @@ import { methodLink } from "@/lib/contact-methods";
 import { cadenceLabel } from "@/lib/cadence";
 import { formatPartialDate, type DatePrecision } from "@/lib/date-precision";
 import type { PlainDate } from "@/lib/dates";
-import { deleteContact, patchContact, setContactArchived, setPartner, snoozeContact } from "@/server/actions/contacts";
+import { deleteContact, patchContact, setContactArchived, setPartner } from "@/server/actions/contacts";
 import { createRecipientAction } from "@/server/actions/cards";
 import { markAsRomantic } from "@/server/actions/dating";
 import { setPrivate } from "@/server/actions/privacy";
@@ -371,27 +371,7 @@ export function ContactHeader({
         {/* Only with a cadence in force: without one, or for a partner, there is
             no reminder to put off. */}
         {contact.cadenceDays && !contact.isPartner ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="outline" className={ACTION_SIZE}>
-                <BellOff />
-                Snooze
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuLabel>Snooze reminders</DropdownMenuLabel>
-              {[7, 30, 90].map((days) => (
-                <DropdownMenuItem
-                  key={days}
-                  onSelect={() =>
-                    void run(() => snoozeContact(contact.id, days), `Snoozed ${days} days`)
-                  }
-                >
-                  {days} days
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <SnoozeButton contactId={contact.id} className={ACTION_SIZE} />
         ) : null}
         <Button asChild size="sm" variant="outline" className={ACTION_SIZE}>
           <Link href={`/people/${contact.id}/backfill`}>

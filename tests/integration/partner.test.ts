@@ -19,6 +19,7 @@ vi.mock("@/server/user/context", () => ({
 
 const { setPartner, snoozeContact } = await import("@/server/actions/contacts");
 const { getOverdueContacts, getStats } = await import("@/server/queries/dashboard");
+const { getPeoplePane } = await import("@/server/queries/contacts");
 const { getPartnerOverview, listPartnerOverviews } = await import("@/server/queries/partner");
 const { processImportantDateReminders } = await import("@/server/services/reminders");
 
@@ -63,10 +64,13 @@ describe.skipIf(!hasTestDatabase)("a partner", () => {
     const sam = await person({ cadenceDays: 14 });
     expect((await setPartner(sam.id, false)).ok).toBe(true);
     expect((await getOverdueContacts(ownerId, TZ)).map((c) => c.id)).toEqual([sam.id]);
+    expect((await getPeoplePane(ownerId, TZ)).due.map((c) => c.id)).toEqual([sam.id]);
     expect(await digestBody()).toContain("SENT Time to reach out to Sam Lee");
 
     expect((await setPartner(sam.id, true)).ok).toBe(true);
     expect(await getOverdueContacts(ownerId, TZ)).toEqual([]);
+    // The list beside a person, and with it who Today opens on and "Next up".
+    expect(await getPeoplePane(ownerId, TZ)).toMatchObject({ due: [], soon: [], dueTotal: 0 });
     expect((await getStats(ownerId, TZ)).overdue).toBe(0);
     expect(await digestBody()).not.toContain("Sam");
     // Another route that works the date out again must not bring them back.

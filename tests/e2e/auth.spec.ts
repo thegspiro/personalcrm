@@ -73,7 +73,7 @@ test("the primary navigation is present", async ({ page }) => {
 
   const nav = page.getByRole("navigation", { name: "Primary" }).first();
   await expect(nav).toBeVisible();
-  for (const label of ["Home", "People", "Timeline", "Dating"]) {
+  for (const label of ["Today", "People", "Calendar", "Dating", "Lists"]) {
     await expect(nav.getByRole("link", { name: label })).toBeVisible();
   }
 });
