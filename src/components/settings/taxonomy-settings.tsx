@@ -104,7 +104,7 @@ function TaxonomyGroupCard({ group }: { group: TaxonomyGroupView }) {
         <form action={add(createTerm, close, "Added")} className="grid gap-2.5">
           <input type="hidden" name="kind" value={group.kind} />
           <Field label="Name" htmlFor={`new-${group.kind}`}>
-            <Input id={`new-${group.kind}`} name="label" required />
+            <Input id={`new-${group.kind}`} name="label" maxLength={96} required />
           </Field>
           <ColorPicker name="color" />
           {group.kind === "RELATIONSHIP_TYPE" ? (
@@ -209,11 +209,11 @@ function TermRow({ term, group }: { term: AdminTermView; group: TaxonomyGroupVie
         >
           <input type="hidden" name="id" value={term.id} />
           <Field label="Name" htmlFor={`label-${term.id}`}>
-            <Input id={`label-${term.id}`} name="label" required defaultValue={term.label} />
+            <Input id={`label-${term.id}`} name="label" maxLength={96} required defaultValue={term.label} />
           </Field>
           <ColorPicker name="color" defaultValue={term.color} />
           <Field label="Icon (optional)" htmlFor={`icon-${term.id}`} hint="A Lucide icon name.">
-            <Input id={`icon-${term.id}`} name="icon" defaultValue={term.icon ?? ""} />
+            <Input id={`icon-${term.id}`} name="icon" maxLength={64} defaultValue={term.icon ?? ""} />
           </Field>
           {group.kind === "RELATIONSHIP_TYPE" ? (
             <Field

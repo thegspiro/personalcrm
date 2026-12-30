@@ -21,7 +21,7 @@ import {
 } from "@/components/contacts/section-card";
 import { formatPartialDate } from "@/lib/date-precision";
 import { formatDistance, type Distance } from "@/lib/geo";
-import { formatMoney, termColorClasses } from "@/lib/format";
+import { formatMoney, termColorClasses, MONEY_MAX } from "@/lib/format";
 import { plainDateKey, type PlainDate } from "@/lib/dates";
 import { clientRowId } from "@/lib/client-ids";
 import { AskAboutOnPlan } from "@/components/associates/ask-about";
@@ -363,7 +363,7 @@ function PlanFields({
           </Field>
         </div>
         <Field label="Listing or map link" htmlFor={`${formId}-url`}>
-          <Input id={`${formId}-url`} name="url" type="url" defaultValue={plan?.url ?? ""} placeholder="https://" />
+          <Input id={`${formId}-url`} name="url" maxLength={500} type="url" defaultValue={plan?.url ?? ""} placeholder="https://" />
         </Field>
       </fieldset>
 
@@ -372,7 +372,7 @@ function PlanFields({
           Practical details
         </legend>
         <Field label="Estimated cost" htmlFor={`${formId}-cost`}>
-          <Input id={`${formId}-cost`} name="estimatedCost" type="number" inputMode="decimal" min={0} step="0.01" defaultValue={plan?.estimatedCostCents == null ? "" : plan.estimatedCostCents / 100} placeholder="0.00" />
+          <Input id={`${formId}-cost`} name="estimatedCost" max={MONEY_MAX} type="number" inputMode="decimal" min={0} step="0.01" defaultValue={plan?.estimatedCostCents == null ? "" : plan.estimatedCostCents / 100} placeholder="0.00" />
         </Field>
         <Field label="Preparation notes" htmlFor={`${formId}-notes`} hint="Reservations, opening hours, transport, accessibility, dietary needs, weather backup, or an agreed meeting point.">
           <Textarea id={`${formId}-notes`} name="notes" rows={3} defaultValue={plan?.notes ?? ""} placeholder="Book ahead; meet by the main entrance." />

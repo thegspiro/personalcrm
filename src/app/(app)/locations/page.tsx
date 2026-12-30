@@ -10,9 +10,11 @@ import { listLocations } from "@/server/queries/locations";
 export const metadata: Metadata = { title: "Places" };
 export const dynamic = "force-dynamic";
 
-export default async function LocationsPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+export default async function LocationsPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
   const { user, timezone } = await getUserContext();
-  const { q } = await searchParams;
+  const { q: asked } = await searchParams;
+  // An address can repeat a parameter, and then it arrives as a list.
+  const q = Array.isArray(asked) ? asked[0] : asked;
   const [locations, cacheable] = await Promise.all([listLocations(user.id, q), offlineCacheable(user.id)]);
   const mostVisited = [...locations].sort((a, b) => b.visitCount - a.visitCount)[0];
   const neverVisited = locations.filter((location) => location.visitCount === 0 && location.openPlanCount > 0).length;

@@ -133,6 +133,12 @@ export function TermSelect({
         className="h-10 w-full rounded-lg border border-input bg-card px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <option value="">{placeholder}</option>
+        {/* A type turned off since is not among the choices. Without an option of
+            its own the select falls back to the placeholder, and saving any other
+            change to the record would take its type away with it. */}
+        {defaultValue && !terms.some((term) => term.id === defaultValue) ? (
+          <option value={defaultValue}>Current type (turned off)</option>
+        ) : null}
         {grouped ? <GroupedOptions terms={terms} /> : terms.map((term) => <TermOptionElement key={term.id} term={term} />)}
       </select>
     </div>

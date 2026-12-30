@@ -90,7 +90,7 @@ function NeedFields({ formId, need, allergy }: { formId: string; need?: DietaryI
     <ChoiceRow label="Entry type" options={allergy || need ? DIETARY_KINDS : DIETARY_ONLY_KINDS} value={kind} labels={DIETARY_KIND_LABELS} onChange={setKind} />
     {isAllergy ? <ChoiceRow label="Allergy category" options={ALLERGY_CATEGORIES} value={category} labels={ALLERGY_CATEGORY_LABELS} onChange={setCategory} /> : null}
     <Field label={prompt} htmlFor={`${formId}-label`}>
-      <Input id={`${formId}-label`} name="label" required defaultValue={need?.label ?? ""} placeholder={placeholder} />
+      <Input id={`${formId}-label`} name="label" maxLength={191} required defaultValue={need?.label ?? ""} placeholder={placeholder} />
     </Field>
     {isAllergy ? <>
       <Field label="What happens? (optional)" htmlFor={`${formId}-reaction`} hint="Record facts such as hives or difficulty breathing; do not predict severity.">
@@ -101,7 +101,7 @@ function NeedFields({ formId, need, allergy }: { formId: string; need?: DietaryI
         Carries adrenaline for this allergy
       </label>
       <Field label="Where is it kept? (optional)" htmlFor={`${formId}-epinephrineLocation`}>
-        <Input id={`${formId}-epinephrineLocation`} name="epinephrineLocation" defaultValue={need?.epinephrineLocation ?? ""} placeholder="Front pocket of backpack" />
+        <Input id={`${formId}-epinephrineLocation`} name="epinephrineLocation" maxLength={191} defaultValue={need?.epinephrineLocation ?? ""} placeholder="Front pocket of backpack" />
       </Field>
       <Field label="Emergency instructions (optional)" htmlFor={`${formId}-emergencyInstructions`}>
         <Textarea id={`${formId}-emergencyInstructions`} name="emergencyInstructions" rows={2} defaultValue={need?.emergencyInstructions ?? ""} />

@@ -8,7 +8,7 @@ import { SubmitButton } from "@/components/form/submit-button";
 import { DateField } from "@/components/form/date-field";
 import { SectionCard, SectionEmpty, SectionRow } from "../section-card";
 import { useAction, useAddAction, useEditAction } from "@/components/form/use-action";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, MONEY_MAX } from "@/lib/format";
 import { summarizeDebts, type DebtDirection } from "@/lib/debts";
 import { plainDateKey, type PlainDate } from "@/lib/dates";
 import { createDebt, deleteDebt, settleDebt, updateDebt } from "@/server/actions/details";
@@ -39,6 +39,7 @@ function DebtFields({ formId, debt }: { formId: string; debt?: DebtItem }) {
         <Input
           id={`${formId}-description`}
           name="description"
+          maxLength={191}
           required
           defaultValue={debt?.description ?? ""}
           placeholder="Covered dinner"
@@ -66,6 +67,7 @@ function DebtFields({ formId, debt }: { formId: string; debt?: DebtItem }) {
           <Input
             id={`${formId}-amount`}
             name="amount"
+            max={MONEY_MAX}
             type="number"
             inputMode="decimal"
             min={0}

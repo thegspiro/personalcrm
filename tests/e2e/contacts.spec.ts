@@ -253,3 +253,34 @@ test("timeline filters narrow the feed", async ({ page }) => {
   await page.getByRole("button", { name: "Everything" }).click();
   await expect(page.getByText("Coffee from months ago").first()).toBeVisible();
 });
+
+test("a save that fails keeps what was typed", async ({ page }) => {
+  await ensureSignedIn(page);
+  await page.goto("/people/new");
+  await page.locator("[name=firstName]").fill("Kept");
+  await page.locator("[name=summary]").fill("A long story, typed once.");
+
+  // Drop the connection for the save, and only for the save.
+  await page.route("**/*", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.fallback(),
+  );
+  await page.locator("form button[type=submit]").last().click();
+  await expect(page.getByText(/could not be saved/)).toBeVisible();
+  await expect(page.locator("[name=firstName]")).toHaveValue("Kept");
+  await expect(page.locator("[name=summary]")).toHaveValue("A long story, typed once.");
+
+  await page.unroute("**/*");
+  await page.locator("form button[type=submit]").last().click();
+  await page.waitForURL(/\/people\/[a-z0-9]{20,}$/);
+
+  // The same for the small forms on a person's page, which share one hook.
+  await page.getByRole("button", { name: "Add a task" }).click();
+  const title = page.locator("form [name=title]").first();
+  await title.fill("Call the plumber");
+  await page.route("**/*", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.fallback(),
+  );
+  await title.press("Enter");
+  await expect(page.getByText(/could not be saved/)).toBeVisible();
+  await expect(title).toHaveValue("Call the plumber");
+});

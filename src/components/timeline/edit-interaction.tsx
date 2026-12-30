@@ -192,6 +192,7 @@ export function EditInteractionSheet({
                 <Input
                   id="edit-title"
                   name="title"
+                  maxLength={191}
                   defaultValue={record.title ?? ""}
                   placeholder="Coffee at Northside"
                 />

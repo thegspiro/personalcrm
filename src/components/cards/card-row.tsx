@@ -309,7 +309,7 @@ export function CardRow({
                 id={`card-${card.id}-type`}
                 label={`Card for ${year}`}
                 terms={cardTypes}
-                defaultValue={card.cardTypeId}
+                defaultValue={typeTurnedOff ? null : card.cardTypeId}
                 placeholder={NO_CARD_TYPE_LABEL}
               />
               {typeTurnedOff ? (
