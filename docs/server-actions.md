@@ -108,8 +108,14 @@ and at most 30 rows back, with the uncapped total beside them.
 partner's `nextTouchAt` is always null; `cadenceDays` is kept, so unmarking
 them brings their old reminder back.
 
-`deleteContact` sweeps the contact's `CustomFieldValue` rows explicitly —
-`entityId` is not a foreign key, so nothing cascades. In the same transaction it
+`patchContact` writes `cadenceDays`, `isFavorite`, `isArchived` and `summary`,
+and refuses the whole edit when it carries anything else. The list is checked at
+runtime: the argument arrives from the network, where its type means nothing.
+
+`deleteContact` also deletes every interaction that names this person and nobody
+else. Anything another person took part in or is mentioned in stays, with its
+custom field values. It sweeps the `CustomFieldValue` rows of everything that
+goes explicitly — `entityId` is not a foreign key, so nothing cascades. In the same transaction it
 reads which holiday cards the person is on, deletes them, and then removes any
 card recipient left with no one on it (`removeMemberlessRecipients`), with its
 cards in every year. That sweep takes no privacy scope on purpose: counting
@@ -292,7 +298,8 @@ remain valid.
 
 `createRelationship` writes **both** reciprocal rows under one `pairId`;
 `updateRelationship` re-types both and keeps the `pairId`; `deleteRelationship`
-removes both. `settleDebt` records a date rather than deleting the row.
+removes both. `settleDebt` records a date rather than deleting the row; it is
+given a moment and stores the day that moment falls on for the account.
 
 Plan create and update parse the checklist as JSON and validate at most 25
 items, each with a bounded id and non-empty, 191-character text. Checklist
@@ -551,6 +558,11 @@ so a date remembered late slots in where it happened. `deleteDateEntry` goes
 through the `Interaction` so the pair cannot be left half-removed, and
 recomputes activity for everyone on that interaction — read before the delete,
 since the participant rows cascade with it — as `updateDateEntry` does.
+All three keep the profile's `firstDateOn` in step with the log
+(`services/first-date.ts`), as do `updateInteraction` and `deleteInteraction`
+for an entry that is a date. It moves only when it was empty, when it was the
+day the log had given, or when something earlier is logged: a first date typed
+by hand stands.
 Create and update validate and persist the nullable `wouldDoAgain` and
 `nextTimeNotes` retrospective fields. Saved-plan preparation notes are shown as
 context and are never silently copied into that private retrospective.
@@ -601,6 +613,10 @@ its name are therefore the same write, which is why none of the six
 replacement: the latter is the parser's vocabulary and is deliberately uncapped,
 because past a cap a known venue silently stops being recognised and part of its
 name gets offered as a person instead.
+
+`updateLifeEvent` changes who shares the event only when the form says it asked,
+with a `participantsPresent` field or at least one `contactIds`. The timeline's
+editor has no picker, and its silence used to be read as "nobody".
 
 `createLifeEvent` and `updateLifeEvent` resolve a place the same way, and both
 run through `transact` for it. They pass no `LocationDetails` — a significant

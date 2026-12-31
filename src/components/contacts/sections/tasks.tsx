@@ -28,6 +28,7 @@ export function TaskFields({ formId, task }: { formId: string; task?: TaskItem }
         <Input
           id={`${formId}-title`}
           name="title"
+          maxLength={191}
           required
           defaultValue={task?.title ?? ""}
           placeholder="Send the bakery recommendation"

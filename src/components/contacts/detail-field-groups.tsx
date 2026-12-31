@@ -53,6 +53,7 @@ export function ImportantDateFields({
         <Input
           id={`${formId}-label`}
           name="label"
+          maxLength={191}
           required
           defaultValue={item?.label ?? ""}
           placeholder="Wedding anniversary"
@@ -172,7 +173,7 @@ export function LifeEventFields({ formId, types, event, resetEndDateKey, endDate
   return (
     <>
       <Field label="What happened?" htmlFor={`${formId}-title`}>
-        <Input id={`${formId}-title`} name="title" required defaultValue={event?.title ?? ""} placeholder="Moved to Austin" />
+        <Input id={`${formId}-title`} name="title" maxLength={191} required defaultValue={event?.title ?? ""} placeholder="Moved to Austin" />
       </Field>
       <DateField name="date" idPrefix={`${formId}-date`} label="When" required presets={["lastYear"]} defaultValue={event ? plainDateKey(event.date) : undefined} defaultPrecision={event?.precision} hint="Only know the year? Set the precision to 'Year only'." />
       <DateField key={resetEndDateKey} name="endDate" idPrefix={`${formId}-endDate`} label="Until" presets={[]} defaultValue={event?.endDate ? plainDateKey(event.endDate) : undefined} defaultPrecision={event?.endPrecision ?? "DAY"} hint="Only for things that ran for a while — a job, a course, a city." error={endDateError} />
@@ -244,6 +245,7 @@ export function HappeningFields({
         <Input
           id={`${formId}-title`}
           name="title"
+          maxLength={191}
           required
           defaultValue={happening?.title ?? ""}
           placeholder="Trip to Portugal"
@@ -304,6 +306,7 @@ export function HappeningFields({
         <Input
           id={`${formId}-source`}
           name="source"
+          maxLength={191}
           defaultValue={happening?.source ?? ""}
           placeholder="Mentioned it at dinner"
         />

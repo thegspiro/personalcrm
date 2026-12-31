@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { Plus } from "lucide-react";
 import { LogInteractionSheet } from "@/components/contacts/log-interaction";
 import type { TermOption } from "@/components/form/term-select";
@@ -37,7 +37,6 @@ export function QuickLogFab({
   placesTruncated?: boolean;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const params = useSearchParams();
   const [open, setOpen] = React.useState(false);
 
@@ -52,8 +51,11 @@ export function QuickLogFab({
   function change(next: boolean) {
     setOpen(next);
     // Drop the parameter on close, so a refresh or the back button does not
-    // reopen a sheet that has already been dismissed.
-    if (!next && requested) router.replace(pathname, { scroll: false });
+    // reopen a sheet that has already been dismissed. Through the history API,
+    // which the router follows at once: `router.replace` asks the server for
+    // the page again first, and the sheet stayed up for as long as that took —
+    // seconds on a slow connection, with the close button seeming to do nothing.
+    if (!next && requested) window.history.replaceState(null, "", pathname);
   }
 
   if (!SHOW_ON.includes(pathname)) return null;

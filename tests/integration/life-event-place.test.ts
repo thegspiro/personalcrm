@@ -237,6 +237,8 @@ describe.skipIf(!hasTestDatabase)("a life event's place", () => {
     const secret = await prisma.contact.create({
       data: { ownerId: state.ownerId, firstName: "Secret", isPrivate: true },
     });
+    // Written with the lock open: a closed one refuses to write about them.
+    state.unlocked = true;
     await createLifeEvent(
       form({
         contactId: secret.id,
@@ -246,6 +248,7 @@ describe.skipIf(!hasTestDatabase)("a life event's place", () => {
         location: "The Hideaway",
       }),
     );
+    state.unlocked = false;
 
     // Listing it with no visits would announce that something happened
     // somewhere to somebody who cannot be shown.
@@ -276,7 +279,10 @@ describe.skipIf(!hasTestDatabase)("a life event's place", () => {
       location: "The Hideaway",
     });
     data.append("contactIds", secret.id);
+    // Written with the lock open: a closed one refuses to write about them.
+    state.unlocked = true;
     await createLifeEvent(data);
+    state.unlocked = false;
 
     expect(await listLocations(state.ownerId)).toEqual([]);
 

@@ -16,6 +16,7 @@ import {
   contactPrivacyWhere,
   debtPrivacyWhere,
   factPrivacyWhere,
+  interactionPrivacyWhere,
   lifeEventPrivacyWhere,
   privacyScope,
   viaContactPrivacyWhere,
@@ -73,6 +74,8 @@ import {
   plainDate,
   str,
   strList,
+  termFromForm,
+  UNKNOWN_TERM,
 } from "./helpers";
 
 /**
@@ -109,35 +112,6 @@ async function ownsContact(ownerId: string, contactId: string): Promise<boolean>
   );
 }
 
-/**
- * Read a taxonomy term id out of a form, refusing one that is not this
- * account's — or is the right id under the wrong kind.
- *
- * Every action here is a public POST endpoint, so an unchecked id goes to the
- * database as-is and renders the row with a label that was never theirs to use.
- * `updateInteraction` was found with exactly this hole; `planFields` was
- * written without it. Empty means no term, which is not an error; an id that
- * does not resolve is, rather than a silent drop, because it is either
- * somebody else's row or a stale form and both deserve to be said out loud.
- */
-async function termFromForm(
-  ownerId: string,
-  form: FormData,
-  key: string,
-  kind: TaxonomyKind,
-): Promise<{ ok: true; id: string | null } | { ok: false }> {
-  const id = str(form, key);
-  if (!id) return { ok: true, id: null };
-
-  const term = await prisma.taxonomyTerm.findFirst({
-    where: { id, ownerId, kind },
-    select: { id: true },
-  });
-  return term ? { ok: true, id } : { ok: false };
-}
-
-const UNKNOWN_TERM = "That type isn't one of yours.";
-
 // --- facts -----------------------------------------------------------------
 
 export async function createFact(form: FormData): Promise<ActionResult<{ id: string }>> {
@@ -150,6 +124,15 @@ export async function createFact(form: FormData): Promise<ActionResult<{ id: str
   const category = await termFromForm(ownerId, form, "categoryId", "FACT_CATEGORY");
   if (!category.ok) return fail(UNKNOWN_TERM);
 
+  const sourceInteractionId = str(form, "sourceInteractionId") ?? null;
+  if (sourceInteractionId) {
+    const source = await prisma.interaction.findFirst({
+      where: { id: sourceInteractionId, ownerId, ...interactionPrivacyWhere(await privacyScope()) },
+      select: { id: true },
+    });
+    if (!source) return fail("Interaction not found.");
+  }
+
   const created = await prisma.fact.create({
     data: {
       ownerId,
@@ -158,7 +141,7 @@ export async function createFact(form: FormData): Promise<ActionResult<{ id: str
       categoryId: category.id,
       importance: clamp(num(form, "importance") ?? 1, 0, 2),
       isPrivate: bool(form, "isPrivate"),
-      sourceInteractionId: str(form, "sourceInteractionId") ?? null,
+      sourceInteractionId,
     },
   });
 
@@ -311,7 +294,13 @@ export async function createLifeEvent(form: FormData): Promise<ActionResult<{ id
   if (!contactId || !title || !when) return fail("A title and a date are required.");
   const requestedContactIds = [...new Set([contactId, ...strList(form, "contactIds")])];
   const ownedContacts = await prisma.contact.findMany({
-    where: { ownerId, id: { in: requestedContactIds } },
+    // The same check as `ownsContact`, for everyone named at once: with the
+    // lock closed a private person cannot be written about either.
+    where: {
+      ownerId,
+      id: { in: requestedContactIds },
+      ...contactPrivacyWhere(await privacyScope()),
+    },
     select: { id: true },
   });
   if (ownedContacts.length !== requestedContactIds.length) return fail("Contact not found.");
@@ -393,9 +382,20 @@ export async function updateLifeEvent(form: FormData): Promise<ActionResult> {
   const type = await termFromForm(ownerId, form, "typeId", "LIFE_EVENT_TYPE");
   if (!type.ok) return fail(UNKNOWN_TERM);
 
-  const requestedContactIds = [...new Set([existing.contactId, ...strList(form, "contactIds")])];
+  // The timeline edits the same event without asking who shares it. Read as an
+  // empty answer, that took everybody else off it each time a title was
+  // corrected there, so only a form that shows the picker may change who is on it.
+  const asksWho = form.has("participantsPresent") || form.has("contactIds");
+  const requestedContactIds = [
+    ...new Set([
+      existing.contactId,
+      ...(asksWho
+        ? strList(form, "contactIds")
+        : existing.participants.map((participant) => participant.contactId)),
+    ]),
+  ];
   const ownedContacts = await prisma.contact.findMany({
-    where: { ownerId, id: { in: requestedContactIds } },
+    where: { ownerId, id: { in: requestedContactIds }, ...contactPrivacyWhere(scope) },
     select: { id: true },
   });
   if (ownedContacts.length !== requestedContactIds.length) return fail("Contact not found.");
@@ -2942,7 +2942,14 @@ export async function updateDebt(form: FormData): Promise<ActionResult> {
 }
 
 export async function settleDebt(id: string, on: Date | null): Promise<ActionResult> {
-  const { ownerId } = await owner();
+  const { ownerId, timezone } = await owner();
+  if (on !== null && !(on instanceof Date && Number.isFinite(on.getTime())))
+    return fail("That could not be read. Try again.");
+  // `settledOn` is a day, and the button sends a moment. Stored as it came,
+  // that moment was filed under the UTC day: tomorrow, for an evening in New
+  // York, and yesterday for a morning in Auckland, which the check below then
+  // refused as earlier than a debt made that same day.
+  const settledOn = on ? plainDateToDb(calendarDateInTz(on, timezone)) : null;
   const scope = await privacyScope();
   const existing = await prisma.debt.findFirst({
     where: {
@@ -2956,9 +2963,9 @@ export async function settleDebt(id: string, on: Date | null): Promise<ActionRes
   if (!existing) return fail("Not found.");
   // A debt settled before it was incurred makes nonsense of any later report,
   // and it is far more likely to be a typo than a story worth keeping.
-  if (on && on < existing.incurredOn) return fail("That's before the debt started.");
+  if (settledOn && settledOn < existing.incurredOn) return fail("That's before the debt started.");
 
-  await prisma.debt.update({ where: { id }, data: { settledOn: on } });
+  await prisma.debt.update({ where: { id }, data: { settledOn } });
   touch(existing.contactId);
   return ok();
 }

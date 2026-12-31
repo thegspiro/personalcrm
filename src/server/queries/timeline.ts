@@ -7,7 +7,14 @@ import {
   viaContactPrivacyWhere,
   type PrivacyScope,
 } from "@/server/privacy/filter";
-import { calendarDateInTz, plainDateFromDb, type PlainDate } from "@/lib/dates";
+import { fullNameMatches } from "@/lib/name-search";
+import {
+  addPlainDays,
+  calendarDateInTz,
+  plainDateFromDb,
+  zonedStartOfDay,
+  type PlainDate,
+} from "@/lib/dates";
 import { normalizeLocationName } from "@/lib/locations";
 import { comparePartialDates, overlapsRange, type DatePrecision } from "@/lib/date-precision";
 import {
@@ -112,12 +119,15 @@ export async function buildTimeline(
   const today = calendarDateInTz(now, timezone);
 
   // Each source is capped at `take` — after merging we slice again, so no
-  // single source can crowd the others out of the window.
+  // single source can crowd the others out of the window. Not while searching,
+  // for the three whose rows are matched below rather than in the query: capped
+  // first, a match older than the newest `take` rows was never looked at.
+  const unmatchedTake = options.search?.trim() ? undefined : take;
   const [interactions, lifeEvents, importantDates, gifts, birthdays] = await Promise.all([
-    kinds.has("interaction") ? fetchInteractions(ownerId, options, take, scope) : [],
-    kinds.has("life-event") ? fetchLifeEvents(ownerId, options, take, scope, today) : [],
-    kinds.has("important-date") ? fetchImportantDates(ownerId, options, take, scope, today) : [],
-    kinds.has("gift") ? fetchGifts(ownerId, options, take, scope, today) : [],
+    kinds.has("interaction") ? fetchInteractions(ownerId, timezone, options, take, scope) : [],
+    kinds.has("life-event") ? fetchLifeEvents(ownerId, options, unmatchedTake, scope, today) : [],
+    kinds.has("important-date") ? fetchImportantDates(ownerId, options, unmatchedTake, scope, today) : [],
+    kinds.has("gift") ? fetchGifts(ownerId, options, unmatchedTake, scope, today) : [],
     kinds.has("important-date")
       ? fetchContactBirthdays(ownerId, scope, { contactId: options.contactId, activeOnly: false })
       : [],
@@ -172,6 +182,10 @@ export async function buildTimeline(
   const filtered = search
     ? located.filter(
         (entry) =>
+          // The query has already matched these, on more than an entry carries:
+          // the linked place's name, and accents the database treats as equal.
+          // Testing again here only dropped rows it had rightly returned.
+          entry.kind === "interaction" ||
           entry.title.toLowerCase().includes(search) ||
           entry.detail?.toLowerCase().includes(search) ||
           entry.location?.toLowerCase().includes(search) ||
@@ -201,6 +215,7 @@ function contactFilter(contactId?: string) {
 
 async function fetchInteractions(
   ownerId: string,
+  timezone: string,
   options: TimelineOptions,
   take: number,
   scope: PrivacyScope,
@@ -216,13 +231,19 @@ async function fetchInteractions(
       ...(options.from || options.to
         ? {
             occurredAt: {
-              ...(options.from ? { gte: options.from } : {}),
-              ...(options.to ? { lte: endOfDay(options.to) } : {}),
+              // The bounds name calendar days and an interaction has a time, so
+              // each day has to be the account's. Compared as UTC days, a dinner
+              // at 9pm in New York was only found under the following day.
+              ...(options.from
+                ? { gte: zonedStartOfDay(plainDateFromDb(options.from), timezone) }
+                : {}),
+              ...(options.to
+                ? { lt: zonedStartOfDay(addPlainDays(plainDateFromDb(options.to), 1), timezone) }
+                : {}),
             },
           }
         : {}),
       ...interactionPrivacyWhere(scope),
-      ...contactFilter(options.contactId),
       ...(options.typeIds?.length ? { typeId: { in: options.typeIds } } : {}),
       ...(options.search?.trim()
         ? {
@@ -239,22 +260,26 @@ async function fetchInteractions(
               { participants: { some: { contact: { OR: [
                 { firstName: { contains: options.search.trim() } },
                 { lastName: { contains: options.search.trim() } },
+                ...fullNameMatches(options.search),
               ] } } } },
             ],
           }
         : {}),
       ...(options.locationId ? { locationId: options.locationId } : {}),
-      ...(options.location?.trim()
-        // Wrapped in `AND` rather than written as a bare `OR`: the search
-        // filter above already sets `OR` at this level, and a second one in the
-        // same object literal would silently replace it.
-        ? { AND: [{ OR: [
+      // Listed under `AND` rather than spread as bare `OR`s: the search filter
+      // above already sets `OR` at this level, and a second one in the same
+      // object literal would silently replace it.
+      AND: [
+        contactFilter(options.contactId),
+        ...(options.location?.trim()
+        ? [{ OR: [
             { location: { equals: options.location.trim() } },
             // The same normalizer the place records were written with, rather
             // than a plain `.toLowerCase()` that disagrees with it on locale.
             { place: { ownerId, normalizedName: normalizeLocationName(options.location) } },
-          ] }] }
-        : {}),
+          ] }]
+        : []),
+      ],
     },
     include: {
       type: true,
@@ -278,7 +303,7 @@ async function fetchInteractions(
 async function fetchLifeEvents(
   ownerId: string,
   options: TimelineOptions,
-  take: number,
+  take: number | undefined,
   scope: PrivacyScope,
   today: PlainDate,
 ) {
@@ -310,7 +335,7 @@ async function fetchLifeEvents(
 async function fetchImportantDates(
   ownerId: string,
   options: TimelineOptions,
-  take: number,
+  take: number | undefined,
   scope: PrivacyScope,
   today: PlainDate,
 ) {
@@ -339,7 +364,7 @@ async function fetchImportantDates(
 async function fetchGifts(
   ownerId: string,
   options: TimelineOptions,
-  take: number,
+  take: number | undefined,
   scope: PrivacyScope,
   today: PlainDate,
 ) {
@@ -484,10 +509,4 @@ function giftEntry(row: GiftRow): TimelineEntry {
     contacts: [row.contact],
     href: `/people/${row.contactId}#gift-${row.id}`,
   };
-}
-
-function endOfDay(date: Date): Date {
-  const copy = new Date(date);
-  copy.setUTCHours(23, 59, 59, 999);
-  return copy;
 }

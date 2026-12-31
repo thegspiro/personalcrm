@@ -5,6 +5,7 @@ import {
   interactionPrivacyWhere,
   privacyScope,
   viaContactPrivacyWhere,
+  viaOptionalContactPrivacyWhere,
 } from "@/server/privacy/filter";
 import {
   type PlainDate,
@@ -209,7 +210,7 @@ export async function getUpcomingInteractions(ownerId: string, limit = 5) {
 export async function getOpenTasks(ownerId: string, limit = 8) {
   const privacy = await privacyScope();
   return prisma.task.findMany({
-    where: { ownerId, completedAt: null, ...viaContactPrivacyWhere(privacy) },
+    where: { ownerId, completedAt: null, ...viaOptionalContactPrivacyWhere(privacy) },
     include: { contact: { select: { id: true, firstName: true, lastName: true } } },
     orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { priority: "desc" }],
     take: limit,
@@ -219,7 +220,7 @@ export async function getOpenTasks(ownerId: string, limit = 8) {
 export async function getOpenIdeas(ownerId: string, limit = 6) {
   const privacy = await privacyScope();
   return prisma.idea.findMany({
-    where: { ownerId, status: "OPEN", ...viaContactPrivacyWhere(privacy) },
+    where: { ownerId, status: "OPEN", ...viaOptionalContactPrivacyWhere(privacy) },
     include: { contact: { select: { id: true, firstName: true, lastName: true } } },
     orderBy: { createdAt: "desc" },
     take: limit,
@@ -239,7 +240,9 @@ export async function getStats(ownerId: string, timezone: string): Promise<Dashb
   const now = new Date();
   const today = calendarDateInTz(now, timezone);
   const dueThrough = endOfDayInTz(now, timezone);
-  const monthStart = new Date(Date.UTC(today.year, today.month - 1, 1));
+  // Midnight in the account's zone, not UTC's: a call on the last evening of
+  // May is not one of June's.
+  const monthStart = zonedStartOfDay({ ...today, day: 1 }, timezone);
 
   const privacy = await privacyScope();
   const contactPrivacy = contactPrivacyWhere(privacy);
@@ -263,8 +266,8 @@ export async function getStats(ownerId: string, timezone: string): Promise<Dashb
           ...contactPrivacy,
         },
       }),
-      prisma.task.count({ where: { ownerId, completedAt: null, ...viaContactPrivacyWhere(privacy) } }),
-      prisma.idea.count({ where: { ownerId, status: "OPEN", ...viaContactPrivacyWhere(privacy) } }),
+      prisma.task.count({ where: { ownerId, completedAt: null, ...viaOptionalContactPrivacyWhere(privacy) } }),
+      prisma.idea.count({ where: { ownerId, status: "OPEN", ...viaOptionalContactPrivacyWhere(privacy) } }),
     ]);
 
   return { people, interactionsThisMonth, interactionsTotal, overdue, openTasks, openIdeas };

@@ -163,7 +163,7 @@ export function LogInteractionSheet({
             </Field>
 
             <Field label="Title" htmlFor="title">
-              <Input id="title" name="title" placeholder="Coffee at Northside" />
+              <Input id="title" name="title" maxLength={191} placeholder="Coffee at Northside" />
             </Field>
 
             <Field label="Notes" htmlFor="notes">

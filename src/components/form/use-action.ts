@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { keepTyped, NOT_SAVED, submittedForm } from "./keep-typed";
 import type { ActionResult } from "@/server/actions/helpers";
 
 /**
@@ -71,8 +72,23 @@ export function useAction() {
       successMessage?: string,
       onRefreshed?: () => void,
     ) => {
-      const result = await run();
+      const form = submittedForm();
+      let result: ActionResult<unknown>;
+      try {
+        result = await run();
+      } catch (error) {
+        // A redirect travels as a throw, and is Next's to handle.
+        unstable_rethrow(error);
+        // The connection dropped, or the server refused the save outright. Left
+        // to escape, it replaced the whole page with the error screen and took
+        // whatever had been typed with it.
+        console.error("An action did not finish", error);
+        keepTyped(form);
+        toast.error(NOT_SAVED);
+        return false;
+      }
       if (!result.ok) {
+        keepTyped(form);
         // Field errors carry the only useful detail — which input is wrong, and
         // why — while `error` beside them is the generic "check the highlighted
         // fields". Toasting that alone highlights nothing and says nothing, so

@@ -42,6 +42,7 @@ import { fieldsFor } from "@/server/queries/custom-fields";
 import { listTerms } from "@/server/taxonomy/queries";
 import type { CustomFieldType } from "@prisma/client";
 import { resolveLocation } from "@/server/services/locations";
+import { firstLoggedDay, followFirstDate } from "@/server/services/first-date";
 import {
   type ActionResult,
   fail,
@@ -323,7 +324,7 @@ export async function updateInteraction(form: FormData): Promise<ActionResult> {
       occurredAt: true,
       endsOn: true,
       participants: { select: { contactId: true } },
-      dateEntry: { select: { id: true } },
+      dateEntry: { select: { contactId: true } },
     },
   });
   if (!existing) return fail("Interaction not found.");
@@ -386,6 +387,10 @@ export async function updateInteraction(form: FormData): Promise<ActionResult> {
       // First, before any plain read takes a snapshot — see the function.
       await lockMentionedAssociates(tx, ownerId, associateMentions.mentions);
       const place = await resolveLocation(tx, ownerId, str(form, "location"));
+      const datedContactId = existing.dateEntry?.contactId;
+      const firstDayBefore = datedContactId
+        ? await firstLoggedDay(tx, datedContactId, timezone)
+        : null;
       await tx.interaction.update({
         where: { id },
         data: {
@@ -430,6 +435,9 @@ export async function updateInteraction(form: FormData): Promise<ActionResult> {
       // Moving an interaction in time can change which date it was.
       if (existing.dateEntry) {
         for (const contactId of affected) await resequenceDateEntries(tx, contactId);
+      }
+      if (datedContactId) {
+        await followFirstDate(tx, datedContactId, timezone, firstDayBefore);
       }
     });
   } catch (error) {
@@ -675,7 +683,7 @@ export async function loadAssociateMentionOptions(
 }
 
 export async function deleteInteraction(id: string): Promise<ActionResult> {
-  const { ownerId } = await owner();
+  const { ownerId, timezone } = await owner();
   const scope = await privacyScope();
   const existing = await prisma.interaction.findFirst({
     where: { id, ownerId, ...interactionPrivacyWhere(scope) },
@@ -689,8 +697,12 @@ export async function deleteInteraction(id: string): Promise<ActionResult> {
     // A DateEntry cascades from its interaction, so sweep both sets of values.
     const dates = await tx.dateEntry.findMany({
       where: { interactionId: id },
-      select: { id: true },
+      select: { id: true, contactId: true },
     });
+    const firstDays = new Map<string, Date | null>();
+    for (const { contactId } of dates) {
+      firstDays.set(contactId, await firstLoggedDay(tx, contactId, timezone));
+    }
     await deleteCustomFieldValues(tx, ownerId, [
       { entity: "INTERACTION", entityIds: [id] },
       { entity: "DATE_ENTRY", entityIds: dates.map((row) => row.id) },
@@ -703,6 +715,9 @@ export async function deleteInteraction(id: string): Promise<ActionResult> {
     // one before it, not leave it pointing at something that no longer exists.
     await recomputeContactActivity(tx, contactIds);
     for (const contactId of contactIds) await resequenceDateEntries(tx, contactId);
+    for (const [contactId, before] of firstDays) {
+      await followFirstDate(tx, contactId, timezone, before);
+    }
     return contactIds;
   });
 

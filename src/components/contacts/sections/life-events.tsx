@@ -81,6 +81,9 @@ function LifeEventForm({
       {contactId ? <input type="hidden" name="contactId" value={contactId} /> : null}
       {event ? <input type="hidden" name="id" value={event.id} /> : null}
       <LifeEventFields formId={formId} types={types} event={event} endDateError={endDateError} places={places} placesTruncated={placesTruncated} />
+      {/* Says the question was asked, so nobody picked means nobody and not
+          "this form has no picker" — the timeline's does not. */}
+      <input type="hidden" name="participantsPresent" value="1" />
       <ContactPicker
         name="contactIds"
         label="Who shares this moment?"
