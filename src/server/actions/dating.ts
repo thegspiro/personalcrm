@@ -390,6 +390,8 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
         // consistently alongside everything else in the timeline.
         sentiment: rating === null ? null : rating >= 4 ? 2 : rating >= 3 ? 1 : 0,
         isPrivate: bool(form, "isPrivate"),
+        // Outlives the DateEntry below, which goes when the contact does.
+        wasDate: true,
         participants: { create: [{ contactId }] },
       },
     });

@@ -22,7 +22,7 @@ function entry(over: Partial<FeedEntry> & Pick<FeedEntry, "id" | "kind" | "day">
 }
 
 describe("what a subscription carries", () => {
-  it("leaves interactions out — a subscription is for what is coming", () => {
+  it("leaves a single conversation out — a subscription is for what is coming", () => {
     const events = toFeedEvents(
       [
         entry({ id: "interaction:1", kind: "interaction", day: day(2026, 9, 1), title: "Coffee" }),
@@ -102,6 +102,73 @@ describe("spans", () => {
       TZ,
     );
     expect(event.lastDate).toBeUndefined();
+  });
+
+  it("carries an interaction that ran for several days as one all-day event", () => {
+    // The first day arrives with the minute it started and the rest with a
+    // qualifier. Neither belongs on the event: an end is a day, so a start
+    // time with no end time would draw the whole trip as an instant.
+    const events = toFeedEvents(
+      [
+        entry({
+          id: "interaction:trip@2026-09-10",
+          kind: "interaction",
+          day: day(2026, 9, 10),
+          title: "Lisbon",
+          contact: { firstName: "Alex", lastName: "Kim" },
+          minute: 9 * 60,
+        }),
+        ...[11, 12].map((d) =>
+          entry({
+            id: `interaction:trip@2026-09-${d}`,
+            kind: "interaction",
+            day: day(2026, 9, d),
+            title: "Lisbon",
+            contact: { firstName: "Alex", lastName: "Kim" },
+            note: "ongoing",
+          }),
+        ),
+      ],
+      TZ,
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      uid: "personalcrm-interaction:trip",
+      summary: "Lisbon — Alex Kim",
+      description: null,
+      date: day(2026, 9, 10),
+      lastDate: day(2026, 9, 12),
+    });
+    expect(events[0].timed).toBeUndefined();
+  });
+
+  it("describes a span the same way when the window has clipped its first day", () => {
+    // Every entry left is an "ongoing" day. The qualifier must not appear
+    // just because the start has rolled out of the window.
+    const [event] = toFeedEvents(
+      [11, 12].map((d) =>
+        entry({
+          id: `interaction:trip@2026-09-${d}`,
+          kind: "interaction",
+          day: day(2026, 9, d),
+          title: "Lisbon",
+          note: "ongoing",
+        }),
+      ),
+      TZ,
+    );
+    expect(event.description).toBeNull();
+    expect(event.date).toEqual(day(2026, 9, 11));
+    expect(event.lastDate).toEqual(day(2026, 9, 12));
+  });
+
+  it("keeps the last visible day of a span that the window has cut to one", () => {
+    const events = toFeedEvents(
+      [entry({ id: "interaction:trip@2026-09-12", kind: "interaction", day: day(2026, 9, 12), title: "Lisbon" })],
+      TZ,
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0].lastDate).toBeUndefined();
   });
 
   it("recovers the row from an expanded id, and leaves a plain one alone", () => {

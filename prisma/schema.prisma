@@ -626,6 +626,10 @@ model Interaction {
   locationId      String?
   /// Hidden everywhere until the privacy lock is opened.
   isPrivate       Boolean      @default(false)
+  /// Logged as a date. Set with its `DateEntry` and never cleared, because
+  /// deleting the contact cascades that entry away while this row survives for
+  /// anyone else who was there. The calendar subscription reads it.
+  wasDate         Boolean      @default(false)
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 

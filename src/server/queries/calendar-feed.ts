@@ -68,6 +68,10 @@ export async function buildCalendarFeed(
   const entries = await getCalendarEntries(ownerId, timezone, window, {
     scope: CLOSED,
     perSourceCap: FEED_PER_SOURCE_CAP,
+    // An interaction reaches a subscription only as a span of days, and a date
+    // log entry never does. See the option: this is enforced where the rows
+    // are read.
+    subscribableInteractionsOnly: true,
   });
 
   return icsDocument(toFeedEvents(entries, timezone), today.year, now, {

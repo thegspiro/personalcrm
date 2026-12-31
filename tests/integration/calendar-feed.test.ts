@@ -9,6 +9,23 @@ vi.mock("@/server/db/client", async () => {
   return { prisma: client };
 });
 
+const session = vi.hoisted(() => ({ ownerId: "" }));
+vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("@/server/user/context", () => ({
+  getUserContext: async () => ({
+    user: { id: session.ownerId },
+    prefs: {},
+    timezone: "America/New_York",
+  }),
+}));
+vi.mock("@/server/privacy/lock", () => ({
+  getPrivacyState: async () => ({ enabled: false, unlocked: true }),
+  recordProtectedReadActivity: async () => {},
+  requireUnlocked: async () => ({ ok: true }),
+}));
+
+const { createDateEntry } = await import("@/server/actions/dating");
+const { deleteContact } = await import("@/server/actions/contacts");
 const { buildCalendarFeed } = await import("@/server/queries/calendar-feed");
 const { getFeedStatus, hashFeedToken, issueFeedToken, resolveFeed, revokeFeed } = await import(
   "@/server/services/calendar-feed"
@@ -46,6 +63,7 @@ describe.skipIf(!hasTestDatabase)("calendar subscription feed", () => {
     await reset();
     const user = await createTestUser();
     ownerId = user.id;
+    session.ownerId = ownerId;
     await prisma.userPreference.create({ data: { userId: ownerId, timezone: TZ } });
   });
   afterAll(() => prisma.$disconnect());
@@ -131,9 +149,7 @@ describe.skipIf(!hasTestDatabase)("calendar subscription feed", () => {
   describe("the dating layer", () => {
     it("never carries a date log entry, nor the interaction beneath it", async () => {
       // A DateEntry hangs off an Interaction, which is what carries the title —
-      // so the thing to prove absent is that interaction. It is absent because
-      // interactions are not a feed source at all, which is also what stops a
-      // date's own record from arriving by the back door.
+      // so the thing to prove absent is that interaction.
       const person = await contact({ isRomantic: true });
       const interaction = await prisma.interaction.create({
         data: { ownerId, title: "Third date", occurredAt: new Date("2026-09-18T23:00:00Z") },
@@ -145,6 +161,84 @@ describe.skipIf(!hasTestDatabase)("calendar subscription feed", () => {
         data: { ownerId, contactId: person.id, interactionId: interaction.id },
       });
       expect(await feedFor()).not.toContain("Third date");
+    });
+
+    it("never carries a date log entry that ran for several days either", async () => {
+      // The case the rule above has to survive: an interaction with an end
+      // day is a feed source, and a weekend away logged as a date is one of
+      // those. The same trip with no date entry on it is carried, which is
+      // what proves the entry is the reason and not the fixture.
+      const person = await contact({ isRomantic: true });
+      for (const [title, isDate] of [["Weekend at the coast", true], ["Weekend in the hills", false]] as const) {
+        const interaction = await prisma.interaction.create({
+          data: {
+            ownerId,
+            title,
+            occurredAt: new Date("2026-09-18T23:00:00Z"),
+            endsOn: new Date(Date.UTC(2026, 8, 20)),
+          },
+        });
+        await prisma.interactionParticipant.create({
+          data: { interactionId: interaction.id, ownerId, contactId: person.id },
+        });
+        if (isDate) {
+          await prisma.dateEntry.create({
+            data: { ownerId, contactId: person.id, interactionId: interaction.id },
+          });
+        }
+      }
+      const document = await feedFor();
+      expect(document).not.toContain("Weekend at the coast");
+      expect(document).toContain("Weekend in the hills");
+    });
+
+    it("does not start carrying a date once the person it was with is deleted", async () => {
+      // Deleting a contact cascades the date log entry and the participant
+      // row; the interaction survives with nobody on it and nothing left to
+      // say it was a date. It must not become a feed event at that moment.
+      const person = await contact({ isRomantic: true });
+      const interaction = await prisma.interaction.create({
+        data: {
+          ownerId,
+          title: "Weekend at the coast",
+          occurredAt: new Date("2026-09-18T23:00:00Z"),
+          endsOn: new Date(Date.UTC(2026, 8, 20)),
+        },
+      });
+      await prisma.interactionParticipant.create({
+        data: { interactionId: interaction.id, ownerId, contactId: person.id },
+      });
+      await prisma.dateEntry.create({
+        data: { ownerId, contactId: person.id, interactionId: interaction.id },
+      });
+      await prisma.contact.delete({ where: { id: person.id } });
+      expect(await prisma.interaction.count({ where: { id: interaction.id } })).toBe(1);
+
+      expect(await feedFor()).not.toContain("Weekend at the coast");
+    });
+
+    it("does not start carrying a date that somebody else was on too", async () => {
+      // The second person keeps the interaction looking ordinary once the
+      // first is deleted, so only `wasDate` still says what it was. Logged and
+      // deleted through the real actions, since setting the mark is their job.
+      const person = await contact({ isRomantic: true });
+      const friend = await contact({ firstName: "Sam" });
+      const form = new FormData();
+      form.set("contactId", person.id);
+      form.set("occurredAt", "2026-09-18T19:00");
+      form.set("endsOn", "2026-09-20");
+      form.set("venue", "Coast");
+      expect(await createDateEntry(form)).toMatchObject({ ok: true });
+      const { id } = await prisma.interaction.findFirstOrThrow({ where: { ownerId } });
+      await prisma.interactionParticipant.create({
+        data: { interactionId: id, ownerId, contactId: friend.id },
+      });
+
+      expect(await deleteContact(person.id)).toMatchObject({ ok: true });
+      expect(await prisma.dateEntry.count()).toBe(0);
+      expect(await prisma.interactionParticipant.count({ where: { interactionId: id } })).toBe(1);
+
+      expect(await feedFor()).not.toContain("Coast");
     });
 
     it("does carry a plan naming a romantic contact, as the page does", async () => {
@@ -199,7 +293,7 @@ describe.skipIf(!hasTestDatabase)("calendar subscription feed", () => {
       expect(document).toContain("\r\n");
     });
 
-    it("leaves out interactions, which have already happened", async () => {
+    it("leaves out a single conversation, which has already happened", async () => {
       const person = await contact();
       const interaction = await prisma.interaction.create({
         data: { ownerId, title: "Coffee last week", occurredAt: new Date("2026-09-01T15:00:00Z") },
@@ -208,6 +302,54 @@ describe.skipIf(!hasTestDatabase)("calendar subscription feed", () => {
         data: { interactionId: interaction.id, ownerId, contactId: person.id },
       });
       expect(await feedFor()).not.toContain("Coffee last week");
+    });
+
+    it("carries an interaction with an end day as one all-day span", async () => {
+      const person = await contact();
+      const interaction = await prisma.interaction.create({
+        data: {
+          ownerId,
+          title: "Lisbon",
+          // 19:00 on the 10th in New York.
+          occurredAt: new Date("2026-09-10T23:00:00Z"),
+          endsOn: new Date(Date.UTC(2026, 8, 14)),
+        },
+      });
+      await prisma.interactionParticipant.create({
+        data: { interactionId: interaction.id, ownerId, contactId: person.id },
+      });
+      const document = await feedFor();
+      expect(document).toContain("SUMMARY:Lisbon — Robin Vale");
+      expect(document).toContain(`UID:personalcrm-interaction:${interaction.id}`);
+      expect(document).toContain("DTSTART;VALUE=DATE:20260910");
+      // Exclusive: the day after the last day it covers.
+      expect(document).toContain("DTEND;VALUE=DATE:20260915");
+      expect(document.match(/SUMMARY:Lisbon/g)).toHaveLength(1);
+    });
+
+    it("leaves out an interaction that ended the day it started", async () => {
+      await prisma.interaction.create({
+        data: {
+          ownerId,
+          title: "Day at the lake",
+          occurredAt: new Date("2026-09-10T15:00:00Z"),
+          endsOn: new Date(Date.UTC(2026, 8, 10)),
+        },
+      });
+      expect(await feedFor()).not.toContain("Day at the lake");
+    });
+
+    it("never carries a span that is private, or that a private contact was on", async () => {
+      const hidden = await contact({ firstName: "Hidden", isPrivate: true });
+      const span = { occurredAt: new Date("2026-09-10T15:00:00Z"), endsOn: new Date(Date.UTC(2026, 8, 14)) };
+      await prisma.interaction.create({ data: { ownerId, title: "Marked private", isPrivate: true, ...span } });
+      const withHidden = await prisma.interaction.create({ data: { ownerId, title: "Unmarked trip", ...span } });
+      await prisma.interactionParticipant.create({
+        data: { interactionId: withHidden.id, ownerId, contactId: hidden.id },
+      });
+      const document = await feedFor();
+      expect(document).not.toContain("Marked private");
+      expect(document).not.toContain("Unmarked trip");
     });
 
     it("writes a timed plan in UTC, resolved against the account's zone", async () => {

@@ -313,6 +313,7 @@ export async function seedDemoData(prisma: PrismaClient): Promise<void> {
         notes: d.notes,
         sentiment: d.rating >= 4 ? 2 : d.rating >= 3 ? 1 : 0,
         location: d.venue,
+        wasDate: true,
         participants: { create: [{ contactId }] },
       },
     });
