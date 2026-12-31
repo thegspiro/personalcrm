@@ -13,6 +13,7 @@
  * Pure and free of Prisma, so it unit-tests against a fixed clock.
  */
 import * as chrono from "chrono-node";
+import { parsingReference } from "./date-time-input";
 import { addPlainDays, calendarDateInTz, diffPlainDays, type PlainDate } from "./dates";
 
 export interface ParseContact {
@@ -263,9 +264,9 @@ function extractDate(
   dateText: string | null;
   withoutDate: string;
 } {
-  // chrono works in the server's local zone, so ask it to reason relative to
-  // the account's "now" and then read the answer back in the account's zone.
-  const results = chrono.parse(text, now, { forwardDate: false });
+  // chrono works in the server's zone unless told otherwise, so it is given the
+  // account's clock to reason against.
+  const results = chrono.parse(text, parsingReference(now, timeZone), { forwardDate: false });
   if (results.length === 0)
     return { date: null, endDate: null, dateText: null, withoutDate: text };
 
@@ -273,8 +274,13 @@ function extractDate(
   const best = results.reduce((a, b) =>
     b.text.length > a.text.length ? b : a,
   );
-  const parsed = best.date();
-  if (!Number.isFinite(parsed.getTime())) {
+  // The day chrono read, not its instant converted: "Dec 25" names a day and no
+  // moment, and the noon chrono fills in is noon on the server, which is already
+  // the 26th in Auckland. Only a phrase that states its own zone is an instant.
+  const date = isExactInstant(best.start)
+    ? calendarDateInTz(best.date(), timeZone)
+    : componentDay(best.start);
+  if (!date) {
     return { date: null, endDate: null, dateText: null, withoutDate: text };
   }
 
@@ -285,8 +291,6 @@ function extractDate(
   )
     .replace(/\s{2,}/g, " ")
     .trim();
-
-  const date = calendarDateInTz(parsed, timeZone);
 
   return {
     date,

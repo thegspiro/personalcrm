@@ -21,6 +21,7 @@ import {
   claimPlanForDate,
   closePlanAsInteraction,
 } from "@/server/services/plans";
+import { firstLoggedDay, followFirstDate } from "@/server/services/first-date";
 import { sweepWithheldInteractionNotes } from "@/server/services/associates";
 import { readLoveLanguages } from "@/lib/love-languages";
 import { calendarDateInTz, plainDateFromDb, plainDateKey, plainDateToDb } from "@/lib/dates";
@@ -37,6 +38,8 @@ import {
   owner,
   plainDate,
   str,
+  termFromForm,
+  UNKNOWN_TERM,
 } from "./helpers";
 
 /**
@@ -124,6 +127,10 @@ export async function upsertRomanticProfile(form: FormData): Promise<ActionResul
   if (!contactId) return fail("Missing contact.");
   if (!(await assertOwned(ownerId, contactId))) return fail("Contact not found.");
 
+  const stage = await termFromForm(ownerId, form, "stageId", "DATING_STAGE");
+  const source = await termFromForm(ownerId, form, "sourceId", "MEETING_SOURCE");
+  if (!stage.ok || !source.ok) return fail(UNKNOWN_TERM);
+
   const height = num(form, "heightCm");
   const distance = num(form, "distanceKm");
   const birthYear = num(form, "birthYear");
@@ -159,8 +166,8 @@ export async function upsertRomanticProfile(form: FormData): Promise<ActionResul
     await tx.romanticProfile.update({
       where: { contactId },
       data: {
-        stageId: str(form, "stageId") ?? null,
-        sourceId: str(form, "sourceId") ?? null,
+        stageId: stage.id,
+        sourceId: source.id,
         sourceDetail: str(form, "sourceDetail") ?? null,
         matchedOn: plainDate(form, "matchedOn") ?? null,
         firstDateOn: plainDate(form, "firstDateOn") ?? null,
@@ -240,7 +247,7 @@ export async function endRelationship(form: FormData): Promise<ActionResult> {
   const blocked = await guard();
   if (blocked) return fail(blocked);
 
-  const { ownerId } = await owner();
+  const { ownerId, timezone } = await owner();
   const contactId = str(form, "contactId");
   if (!contactId) return fail("Missing contact.");
   if (!(await assertOwned(ownerId, contactId))) return fail("Contact not found.");
@@ -256,7 +263,10 @@ export async function endRelationship(form: FormData): Promise<ActionResult> {
     await tx.romanticProfile.update({
       where: { contactId },
       data: {
-        endedOn: plainDate(form, "endedOn") ?? new Date(),
+        // Today where the account is. A bare `new Date()` lands on the UTC day,
+        // which in the evening is tomorrow.
+        endedOn:
+          plainDate(form, "endedOn") ?? plainDateToDb(calendarDateInTz(new Date(), timezone)),
         endedReason: str(form, "endedReason") ?? null,
         retrospective: str(form, "retrospective") ?? null,
         exclusive: false,
@@ -350,6 +360,8 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
   if (wouldDoAgain && wouldDoAgain !== "true" && wouldDoAgain !== "false") {
     return fail("Choose yes or no for the post-date reflection.");
   }
+  const activity = await termFromForm(ownerId, form, "activityTypeId", "DATE_ACTIVITY_TYPE");
+  if (!activity.ok) return fail(UNKNOWN_TERM);
 
   let entry: { id: string };
   try {
@@ -384,12 +396,13 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
       },
     });
 
+    const firstDayBefore = await firstLoggedDay(tx, contactId, timezone);
     const created = await tx.dateEntry.create({
       data: {
         ownerId,
         contactId,
         interactionId: interaction.id,
-        activityTypeId: str(form, "activityTypeId") ?? null,
+        activityTypeId: activity.id,
         venue: venue ?? null,
         city: str(form, "city") ?? null,
         whoPaid: whoPaidOf(str(form, "whoPaid")),
@@ -423,8 +436,8 @@ export async function createDateEntry(form: FormData): Promise<ActionResult<{ id
     await resequenceDateEntries(tx, contactId);
 
     await saveCustomFieldValuesOrThrow(tx, ownerId, "DATE_ENTRY", created.id, form);
-    // The first date doubles as the profile's firstDateOn when unset.
-    await backfillFirstDate(tx, contactId, timezone);
+    // The first date doubles as the profile's firstDateOn unless one was typed.
+    await followFirstDate(tx, contactId, timezone, firstDayBefore);
     return created;
     });
   } catch (error) {
@@ -479,14 +492,17 @@ export async function updateDateEntry(form: FormData): Promise<ActionResult> {
   if (wouldDoAgain && wouldDoAgain !== "true" && wouldDoAgain !== "false") {
     return fail("Choose yes or no for the post-date reflection.");
   }
+  const activity = await termFromForm(ownerId, form, "activityTypeId", "DATE_ACTIVITY_TYPE");
+  if (!activity.ok) return fail(UNKNOWN_TERM);
 
   try {
     await transact(async (tx) => {
     const place = await resolveLocation(tx, ownerId, venue, { city: str(form, "city") });
+    const firstDayBefore = await firstLoggedDay(tx, existing.contactId, timezone);
     await tx.dateEntry.update({
       where: { id },
       data: {
-        activityTypeId: str(form, "activityTypeId") ?? null,
+        activityTypeId: activity.id,
         venue: venue ?? null,
         city: str(form, "city") ?? null,
         whoPaid: whoPaidOf(str(form, "whoPaid")),
@@ -525,6 +541,7 @@ export async function updateDateEntry(form: FormData): Promise<ActionResult> {
     const participants = await participantsOf(tx, [existing.interactionId]);
     await recomputeContactActivity(tx, [...new Set([existing.contactId, ...participants])]);
     await resequenceDateEntries(tx, existing.contactId);
+    await followFirstDate(tx, existing.contactId, timezone, firstDayBefore);
 
     // The edit form renders these too, so without this every correction to a
     // custom field was submitted, reported as saved, and discarded.
@@ -544,7 +561,7 @@ export async function deleteDateEntry(id: string): Promise<ActionResult> {
   const blocked = await guard();
   if (blocked) return fail(blocked);
 
-  const { ownerId } = await owner();
+  const { ownerId, timezone } = await owner();
   const existing = await prisma.dateEntry.findFirst({
     where: { id, ownerId },
     select: { contactId: true, interactionId: true },
@@ -570,9 +587,11 @@ export async function deleteDateEntry(id: string): Promise<ActionResult> {
     // and so a reminder counted from it — until some unrelated save.
     const participants = await participantsOf(tx, [existing.interactionId]);
     affected = [...new Set([existing.contactId, ...participants])];
+    const firstDayBefore = await firstLoggedDay(tx, existing.contactId, timezone);
     await tx.interaction.delete({ where: { id: existing.interactionId } });
     await recomputeContactActivity(tx, affected);
     await resequenceDateEntries(tx, existing.contactId);
+    await followFirstDate(tx, existing.contactId, timezone, firstDayBefore);
   });
 
   for (const contactId of affected) touch(contactId);
@@ -667,24 +686,6 @@ async function ensureProfileTx(tx: Tx, ownerId: string, contactId: string) {
     create: { ownerId, contactId },
     update: {},
   });
-}
-
-/**
- * Keep firstDateOn in step with the earliest logged date.
- *
- * The day is the one it happened on in the account's zone. Taking the UTC day
- * put a first date at 11:30pm in New York on the following day's profile.
- */
-async function backfillFirstDate(tx: Tx, contactId: string, timeZone: string) {
-  const earliest = await tx.dateEntry.findFirst({
-    where: { contactId },
-    orderBy: { sequence: "asc" },
-    select: { interaction: { select: { occurredAt: true } } },
-  });
-  if (!earliest) return;
-
-  const asDate = plainDateToDb(calendarDateInTz(earliest.interaction.occurredAt, timeZone));
-  await tx.romanticProfile.update({ where: { contactId }, data: { firstDateOn: asDate } });
 }
 
 function clampRating(value: number | undefined): number | null {

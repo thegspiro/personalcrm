@@ -255,7 +255,7 @@ export function BackfillPanel({
                   <Input id="bf-endsOn" name="endsOn" type="date" />
                 </Field>
                 <Field label="Title" htmlFor="bf-title">
-                  <Input id="bf-title" name="title" placeholder="Dinner at Thip Khao" />
+                  <Input id="bf-title" name="title" maxLength={191} placeholder="Dinner at Thip Khao" />
                 </Field>
                 <Field label="Notes" htmlFor="bf-notes">
                   <Textarea id="bf-notes" name="notes" rows={2} />

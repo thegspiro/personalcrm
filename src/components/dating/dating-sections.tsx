@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Field } from "@/components/ui/label";
 import { SubmitButton } from "@/components/form/submit-button";
+import { useAccountTimezone } from "@/components/providers/account-timezone";
 import { useAction } from "@/components/form/use-action";
 import {
   CollapsibleCustomFields,
@@ -24,11 +25,11 @@ import { SectionCard, SectionEmpty, SectionRow } from "@/components/contacts/sec
 import { PrivateText } from "./private-text";
 import { EndRelationshipSheet } from "./end-relationship-sheet";
 import { clientRowId } from "@/lib/client-ids";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, MONEY_MAX } from "@/lib/format";
 import { LOVE_LANGUAGES, type LoveLanguage } from "@/lib/love-languages";
 import type { ProfileLink } from "@/lib/profile-links";
 import { formatPartialDate } from "@/lib/date-precision";
-import { parsePlainDate, plainDateFromDb, plainDateKey, type PlainDate } from "@/lib/dates";
+import { calendarDateInTz, parsePlainDate, plainDateFromDb, plainDateKey, type PlainDate } from "@/lib/dates";
 import { formatSpanEnd } from "@/lib/interaction-span";
 import {
   convertToFriend,
@@ -259,7 +260,7 @@ export function RomanticSection({
           <div className="grid gap-3 sm:grid-cols-2">
             <TermSelect name="sourceId" label="Where you met" terms={sources} defaultValue={profile?.sourceId} placeholder="Not sure" />
             <Field label="Details" htmlFor="sourceDetail">
-              <Input id="sourceDetail" name="sourceDetail" defaultValue={profile?.sourceDetail ?? ""} placeholder="Opened with a joke about my bookshelf" />
+              <Input id="sourceDetail" name="sourceDetail" maxLength={191} defaultValue={profile?.sourceDetail ?? ""} placeholder="Opened with a joke about my bookshelf" />
             </Field>
           </div>
 
@@ -286,10 +287,10 @@ export function RomanticSection({
               </select>
             </Field>
             <Field label="Relationship style" htmlFor="relationshipStyle">
-              <Input id="relationshipStyle" name="relationshipStyle" defaultValue={profile?.relationshipStyle ?? ""} placeholder="Monogamous" />
+              <Input id="relationshipStyle" name="relationshipStyle" maxLength={96} defaultValue={profile?.relationshipStyle ?? ""} placeholder="Monogamous" />
             </Field>
             <Field label="Living situation" htmlFor="livingSituation">
-              <Input id="livingSituation" name="livingSituation" defaultValue={profile?.livingSituation ?? ""} placeholder="Own place, no roommates" />
+              <Input id="livingSituation" name="livingSituation" maxLength={191} defaultValue={profile?.livingSituation ?? ""} placeholder="Own place, no roommates" />
             </Field>
             <Field label="Distance (km)" htmlFor="distanceKm">
               <Input id="distanceKm" name="distanceKm" type="number" inputMode="numeric" min={0} defaultValue={profile?.distanceKm ?? ""} />
@@ -301,16 +302,16 @@ export function RomanticSection({
               <Input id="heightCm" name="heightCm" type="number" inputMode="numeric" min={0} defaultValue={profile?.heightCm ?? ""} />
             </Field>
             <Field label="Religion" htmlFor="religion">
-              <Input id="religion" name="religion" defaultValue={profile?.religion ?? ""} />
+              <Input id="religion" name="religion" maxLength={96} defaultValue={profile?.religion ?? ""} />
             </Field>
             <Field label="Politics" htmlFor="politics">
-              <Input id="politics" name="politics" defaultValue={profile?.politics ?? ""} />
+              <Input id="politics" name="politics" maxLength={96} defaultValue={profile?.politics ?? ""} />
             </Field>
             <Field label="Drinking" htmlFor="drinking">
-              <Input id="drinking" name="drinking" defaultValue={profile?.drinking ?? ""} placeholder="Socially" />
+              <Input id="drinking" name="drinking" maxLength={48} defaultValue={profile?.drinking ?? ""} placeholder="Socially" />
             </Field>
             <Field label="Smoking" htmlFor="smoking">
-              <Input id="smoking" name="smoking" defaultValue={profile?.smoking ?? ""} placeholder="Never" />
+              <Input id="smoking" name="smoking" maxLength={48} defaultValue={profile?.smoking ?? ""} placeholder="Never" />
             </Field>
             <Field label="MBTI" htmlFor="mbti">
               <Input id="mbti" name="mbti" maxLength={8} defaultValue={profile?.mbti ?? ""} />
@@ -480,13 +481,10 @@ export function RomanticSection({
 }
 
 /** The end day of a date that ran on, read beside the day it started. */
-function untilLabel(occurredAt: Date, endsOn: string): string {
+function untilLabel(startDay: PlainDate, endsOn: string): string {
   const end = parsePlainDate(endsOn);
   if (!end) return endsOn;
-  return formatSpanEnd(
-    { year: occurredAt.getFullYear(), month: occurredAt.getMonth() + 1, day: occurredAt.getDate() },
-    end,
-  );
+  return formatSpanEnd(startDay, end);
 }
 
 function Detail({ label, value }: { label: string; value?: string | null }) {
@@ -629,6 +627,7 @@ function DateEntryFields({
             <Input
               id={`${formId}-venue`}
               name="venue"
+              maxLength={191}
               value={venue ?? ""}
               onChange={(event) => onVenueChange(event.target.value)}
               placeholder="Northside Social"
@@ -637,6 +636,7 @@ function DateEntryFields({
             <Input
               id={`${formId}-venue`}
               name="venue"
+              maxLength={191}
               ref={venueRef}
               defaultValue={entry?.venue ?? ""}
               placeholder="Northside Social"
@@ -689,6 +689,7 @@ function DateEntryFields({
           <Input
             id={`${formId}-cost`}
             name="cost"
+            max={MONEY_MAX}
             type="number"
             inputMode="decimal"
             min={0}
@@ -763,6 +764,10 @@ export function DateLogSection({
   customFieldsByDate?: Record<string, RenderableField[]>;
 }) {
   const run = useAction();
+  // The account's day, not the browser's: the row is rendered on the server
+  // first, and a late evening there read as the day after.
+  const timeZone = useAccountTimezone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const dayOf = (instant: Date) => calendarDateInTz(instant, timeZone);
   // The venue is prefilled from a picked idea, so it has to be controlled.
   const [venue, setVenue] = React.useState("");
   const [pickedPlan, setPickedPlan] = React.useState<PlanOption | null>(null);
@@ -867,12 +872,8 @@ export function DateLogSection({
               <RatingDisplay value={entry.rating} label="Rating" />
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-              <span>{formatPartialDate({
-                year: entry.occurredAt.getFullYear(),
-                month: entry.occurredAt.getMonth() + 1,
-                day: entry.occurredAt.getDate(),
-              }, "DAY", { short: true })}</span>
-              {entry.endsOn ? <span>until {untilLabel(entry.occurredAt, entry.endsOn)}</span> : null}
+              <span>{formatPartialDate(dayOf(entry.occurredAt), "DAY", { short: true })}</span>
+              {entry.endsOn ? <span>until {untilLabel(dayOf(entry.occurredAt), entry.endsOn)}</span> : null}
               {entry.activityLabel ? <span>{entry.activityLabel}</span> : null}
               {WHO_PAID_LABELS[entry.whoPaid] ? <span>{WHO_PAID_LABELS[entry.whoPaid]}</span> : null}
               {formatMoney(entry.costCents) ? <span>{formatMoney(entry.costCents)}</span> : null}

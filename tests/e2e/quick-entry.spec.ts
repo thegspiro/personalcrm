@@ -149,11 +149,31 @@ test("the palette's log action opens the sheet, not just the dashboard", async (
   // dashboard and stopped.
   await expect(page.getByRole("heading", { name: "Log an interaction" })).toBeVisible();
 
+  // The palette is still fading out for a moment, and until it is gone it takes
+  // Escape for itself. Nobody presses it that fast, but this test did.
+  await expect(page.getByLabel("Search people and commands")).toHaveCount(0);
+
   // Dismissing drops the parameter, so a reload does not reopen it.
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/$/);
   await page.reload();
   await expect(page.getByRole("heading", { name: "Log an interaction" })).toBeHidden();
+});
+
+test("closing the sheet does not wait for the server", async ({ page }) => {
+  await ensureSignedIn(page);
+  await page.goto("/?log=1");
+  const heading = page.getByRole("heading", { name: "Log an interaction" });
+  await expect(heading).toBeVisible();
+
+  // Every request the router makes from here on hangs, as on a bad connection.
+  await page.route(
+    (url) => url.searchParams.has("_rsc"),
+    () => {},
+  );
+  await page.keyboard.press("Escape");
+  await expect(heading).toBeHidden();
+  await expect(page).toHaveURL(/\/$/);
 });
 
 test("the palette opens on the keyboard shortcut", async ({ page }) => {

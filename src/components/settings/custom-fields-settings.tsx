@@ -107,7 +107,7 @@ function EntityFields({
         <form action={add(createFieldDefinition, close, "Field added")} className="grid gap-2.5">
           <input type="hidden" name="entity" value={entity} />
           <Field label="Name" htmlFor={`label-${entity}`}>
-            <Input id={`label-${entity}`} name="label" required placeholder="Coffee order" />
+            <Input id={`label-${entity}`} name="label" maxLength={96} required placeholder="Coffee order" />
           </Field>
           <Field label="Type" htmlFor={`type-${entity}`}>
             <select
@@ -135,7 +135,7 @@ function EntityFields({
             </Field>
           ) : null}
           <Field label="Hint (optional)" htmlFor={`desc-${entity}`}>
-            <Input id={`desc-${entity}`} name="description" />
+            <Input id={`desc-${entity}`} name="description" maxLength={255} />
           </Field>
           {entity === "CONTACT" && categories.length > 0 ? (
             <Field
@@ -242,6 +242,7 @@ function FieldRow({
             <Input
               id={`edit-label-${definition.id}`}
               name="label"
+              maxLength={96}
               required
               defaultValue={definition.label}
             />
@@ -264,6 +265,7 @@ function FieldRow({
             <Input
               id={`edit-desc-${definition.id}`}
               name="description"
+              maxLength={255}
               defaultValue={definition.description ?? ""}
             />
           </Field>

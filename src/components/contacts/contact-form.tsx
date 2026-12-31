@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
+import { keepTyped, NOT_SAVED, submittedForm } from "@/components/form/keep-typed";
 import { toast } from "sonner";
 import { AlertCircle } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -21,7 +22,7 @@ import {
   TermSelect,
   type TermOption,
 } from "@/components/form/term-select";
-import { CADENCE_PRESETS } from "@/lib/cadence";
+import { CADENCE_PRESETS, cadenceLabel } from "@/lib/cadence";
 import { createContact, updateContact } from "@/server/actions/contacts";
 import type { ActionResult } from "@/server/actions/helpers";
 
@@ -74,14 +75,25 @@ export function ContactForm({
     ok: true,
   });
   const editing = Boolean(contact);
+  const cadenceDays = contact?.cadenceDays ?? defaultCadenceDays ?? null;
 
   async function onSubmit(form: FormData) {
-    const result = editing
-      ? await updateContact(form)
-      : await createContact(form);
+    const element = submittedForm();
+    let result: ActionResult<unknown>;
+    try {
+      result = editing ? await updateContact(form) : await createContact(form);
+    } catch (error) {
+      // A redirect travels as a throw, and is Next's to handle.
+      unstable_rethrow(error);
+      console.error("A person was not saved", error);
+      result = { ok: false, error: NOT_SAVED };
+    }
     setState(result as ActionResult<{ id: string }>);
 
-    if (!result.ok) return;
+    if (!result.ok) {
+      keepTyped(element);
+      return;
+    }
     toast.success(editing ? "Saved" : "Added");
 
     const id = editing
@@ -149,6 +161,7 @@ export function ContactForm({
               <Input
                 id="firstName"
                 name="firstName"
+                maxLength={120}
                 required
                 autoFocus={!editing}
                 defaultValue={contact?.firstName ?? ""}
@@ -159,6 +172,7 @@ export function ContactForm({
               <Input
                 id="lastName"
                 name="lastName"
+                maxLength={120}
                 defaultValue={contact?.lastName ?? ""}
                 placeholder="Whitfield"
               />
@@ -170,6 +184,7 @@ export function ContactForm({
               <Input
                 id="nickname"
                 name="nickname"
+                maxLength={120}
                 defaultValue={contact?.nickname ?? ""}
               />
             </Field>
@@ -177,6 +192,7 @@ export function ContactForm({
               <Input
                 id="pronouns"
                 name="pronouns"
+                maxLength={48}
                 defaultValue={contact?.pronouns ?? ""}
                 placeholder="she/her"
               />
@@ -225,6 +241,7 @@ export function ContactForm({
               <Input
                 id="occupation"
                 name="occupation"
+                maxLength={191}
                 defaultValue={contact?.occupation ?? ""}
               />
             </Field>
@@ -232,6 +249,7 @@ export function ContactForm({
               <Input
                 id="employer"
                 name="employer"
+                maxLength={191}
                 defaultValue={contact?.employer ?? ""}
               />
             </Field>
@@ -356,9 +374,7 @@ export function ContactForm({
             <select
               id="cadenceDays"
               name="cadenceDays"
-              defaultValue={String(
-                contact?.cadenceDays ?? defaultCadenceDays ?? "",
-              )}
+              defaultValue={String(cadenceDays ?? "")}
               className="h-10 w-full rounded-lg border border-input bg-card px-3 text-sm shadow-xs"
             >
               {CADENCE_PRESETS.map((preset) => (
@@ -366,6 +382,14 @@ export function ContactForm({
                   {preset.label}
                 </option>
               ))}
+              {/* A select with no option for its value shows the first one, and
+                  the first one is "No cadence": the account default of every 6
+                  months is 180 days, which is not a preset here, so everyone
+                  added under it was quietly given no reminder at all. */}
+              {cadenceDays !== null &&
+              !CADENCE_PRESETS.some((preset) => preset.days === cadenceDays) ? (
+                <option value={cadenceDays}>{cadenceLabel(cadenceDays)}</option>
+              ) : null}
             </select>
           </Field>
 

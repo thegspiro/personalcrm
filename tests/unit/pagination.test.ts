@@ -26,6 +26,10 @@ describe("reading ?page=", () => {
     }
   });
 
+  it("keeps the offset within what the database can hold", () => {
+    expect(pageWindow(parsePage("99999999999999999999"), 50).skip).toBeLessThan(2 ** 31);
+  });
+
   it("truncates rather than rounding a fractional page", () => {
     expect(parsePage("2.9")).toBe(2);
   });

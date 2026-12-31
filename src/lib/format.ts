@@ -89,6 +89,12 @@ export function reachedOutByLabel(value: string | null | undefined): string | nu
   return null;
 }
 
+/**
+ * The largest amount a money box takes. Amounts are stored as whole cents in a
+ * signed 32-bit column, and anything past this is refused by the database.
+ */
+export const MONEY_MAX = 21_000_000;
+
 export function formatMoney(cents: number | null | undefined, currency = "USD"): string | null {
   if (cents === null || cents === undefined) return null;
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(cents / 100);

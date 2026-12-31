@@ -9,7 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/nav/icon";
 import { relativeDay } from "@/lib/format";
-import { calendarDateInTz, type PlainDate } from "@/lib/dates";
+import { calendarDateInTz, comparePlainDates, type PlainDate } from "@/lib/dates";
 import { SubmitButton } from "@/components/form/submit-button";
 import { TaskFields } from "@/components/contacts/sections/tasks";
 import { deleteTask, setTaskDone, updateTask } from "@/server/actions/details";
@@ -127,7 +127,7 @@ function TaskRow({
 }) {
   const [editing, setEditing] = React.useState(false);
   const done = Boolean(task.completedAt);
-  const overdue = !done && task.dueDate ? relativeDay(task.dueDate, today).includes("ago") : false;
+  const overdue = !done && task.dueDate ? comparePlainDates(task.dueDate, today) < 0 : false;
 
   if (editing) {
     return (

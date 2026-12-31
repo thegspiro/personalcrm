@@ -10,7 +10,7 @@ import { TermSelect, type TermOption } from "@/components/form/term-select";
 import { SectionCard, SectionEmpty, SectionRow } from "../section-card";
 import { useAction, useAddAction, useEditAction } from "@/components/form/use-action";
 import { GiftSteps } from "@/components/gifts/gift-steps";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, MONEY_MAX } from "@/lib/format";
 import { plainDateKey, type PlainDate } from "@/lib/dates";
 import { createGift, deleteGift, updateGift } from "@/server/actions/details";
 
@@ -58,6 +58,7 @@ export function GiftFields({
         <Input
           id={`${formId}-name`}
           name="name"
+          maxLength={191}
           required
           defaultValue={gift?.name ?? ""}
           placeholder="Banneton proofing basket"
@@ -67,6 +68,7 @@ export function GiftFields({
         <Input
           id={`${formId}-url`}
           name="url"
+          maxLength={500}
           type="url"
           defaultValue={gift?.url ?? ""}
           placeholder="https://"
@@ -100,6 +102,7 @@ export function GiftFields({
               <Input
                 id={`${formId}-price`}
                 name="price"
+                max={MONEY_MAX}
                 type="number"
                 inputMode="decimal"
                 min={0}

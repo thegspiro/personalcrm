@@ -780,3 +780,35 @@ describe("more than one 'at' in a line", () => {
     expect(parse("Coffee at noon at home").place).toBeNull();
   });
 });
+
+describe("dates far from the server's clock", () => {
+  const read = (input: string, timeZone: string, now: string) => {
+    const date = quickParse(input, {
+      contacts: [],
+      types: [],
+      locations: [],
+      now: new Date(now),
+      timeZone,
+    }).date;
+    return date && `${date.month}-${date.day}`;
+  };
+
+  it.each([
+    ["coffee on Dec 25", "12-25"],
+    ["coffee today", "12-31"],
+    ["coffee yesterday", "12-30"],
+    ["coffee on Monday", "12-28"],
+  ])("reads %j as the day named, a day ahead of the server", (input, expected) => {
+    // 9am on Thursday 31 December in Auckland, still the 30th in UTC.
+    expect(read(input, "Pacific/Auckland", "2026-12-30T20:00:00Z")).toBe(expected);
+  });
+
+  it.each([
+    ["coffee on Dec 25", "12-25"],
+    ["coffee today", "12-30"],
+    ["coffee yesterday", "12-29"],
+  ])("reads %j as the day named, a day behind the server", (input, expected) => {
+    // 9pm on the 30th in New York, already the 31st in UTC.
+    expect(read(input, TZ, "2026-12-31T02:00:00Z")).toBe(expected);
+  });
+});

@@ -270,7 +270,7 @@ function QuickAddPreviewForm({
 
       <div className="grid gap-2.5 sm:grid-cols-2">
         <Field label="What" htmlFor="qa-title">
-          <Input id="qa-title" name="title" defaultValue={preview.title} />
+          <Input id="qa-title" name="title" maxLength={191} defaultValue={preview.title} />
         </Field>
         <Field
           label="When"
